@@ -608,10 +608,14 @@
         text.addEventListener("input", () => { a.text = text.value; markVisitDirty(); });
         const angle = h("input", { type: "number", min: 0, max: 359, value: a.angle ?? "", placeholder: "не на схеме", style: "width:130px" });
         angle.addEventListener("input", () => { a.angle = angle.value === "" ? null : Number(angle.value); markVisitDirty(); });
-        actBox.append(h("div", { class: "slide", style: "grid-template-columns:80px 1fr 150px auto" },
+        const levelSel = h("select", {}, h("option", { value: 1 }, "1 этаж"), h("option", { value: 2 }, "2 этаж"));
+        levelSel.value = String(a.level === 2 ? 2 : 1);
+        levelSel.addEventListener("change", () => { a.level = Number(levelSel.value); markVisitDirty(); });
+        actBox.append(h("div", { class: "slide", style: "grid-template-columns:80px 1fr 150px 130px auto" },
           h("div", { class: "ctl" }, h("div", { class: "line" }, h("span", { class: "hint" }, "Номер:")), h("div", { class: "line" }, num)),
           h("div", { class: "ctl" }, h("div", { class: "line" }, title), h("div", { class: "line" }, text)),
           h("div", { class: "ctl" }, h("div", { class: "line" }, h("span", { class: "hint" }, "Градусов на схеме:")), h("div", { class: "line" }, angle)),
+          h("div", { class: "ctl" }, h("div", { class: "line" }, h("span", { class: "hint" }, "Этаж:")), h("div", { class: "line" }, levelSel)),
           h("div", {}, h("button", { class: "btn sm danger", onclick: () => { visitDraft.activities.splice(i, 1); markVisitDirty(); renderActs(); } }, "Убрать"))));
       });
       if (visitDraft.activities.length < 60) actBox.append(h("button", { class: "btn sm", onclick: () => {

@@ -602,6 +602,14 @@ async function main() {
   }
   if (!state.visit) { state.visit = VIS.defaultVisit(); await store.save(state); }
   if (state.visit.activities.some(a => a.num === undefined)) { state.visit.activities = VIS.defaultVisit().activities; await store.save(state); }
+  if (state.visit.activities.some(a => a.level === undefined)) {
+    const seed = new Map(VIS.defaultVisit().activities.map(x => [x.num, x]));
+    state.visit.activities = state.visit.activities.map(x => {
+      const s = seed.get(x.num);
+      return s ? { ...x, level: s.level, angle: s.angle, dist: s.dist } : { ...x, level: 1, dist: 0.95 };
+    });
+    await store.save(state);
+  }
   if (!state.vipInfo) { state.vipInfo = VI.defaultInfo(); await store.save(state); }
   for (const m of state.matches) {
     if (m.awayLogo === undefined) m.awayLogo = null;

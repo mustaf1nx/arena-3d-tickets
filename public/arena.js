@@ -15,7 +15,7 @@
   const VIP_SECTORS = Object.values(VIP_SECTOR);
   const BOX = { depth: 3.4, height: 3.2 };
   const LIFT = { 2: 6, 3: 14 };   // на сколько поднимается ярус при разнесении
-  const COL = { lower: 0x87cee6, upper: 0x5bb6d6, sold: 0x3b4068, closed: 0x5a2e4a, gold: 0xf0c179, goldHi: 0xffe3ad, slab: 0x1d2a5e, wall: 0x1a2150, ring: 0x2d3468, vipOff: 0x5b5f78 };
+  const COL = { lower: 0x87cee6, upper: 0x5bb6d6, sold: 0x3b4068, closed: 0x5a2e4a, gold: 0xf0c179, goldHi: 0xffe3ad, slab: 0x1d2a5e, wall: 0x1a2150, ring: 0x2d3468, vipOff: 0x5b5f78, ground: 0x3d5fa8, stair: 0x2a3d7a, rim: 0x9fc3e8 };
   const TIER = { lower: "Нижний ярус", upper: "Верхний ярус" };
 
   const octPts = (o, shrink = 0) => {
@@ -34,7 +34,7 @@
   const camera = new THREE.PerspectiveCamera(34, 1, 0.5, 1200);
   const controls = new THREE.OrbitControls(camera, canvas);
   controls.enableDamping = true; controls.enablePan = false;
-  controls.minDistance = 28; controls.maxDistance = 220; controls.maxPolarAngle = Math.PI * 0.49;
+  controls.minDistance = 28; controls.maxDistance = 280; controls.maxPolarAngle = Math.PI * 0.49;
   scene.add(new THREE.HemisphereLight(0xdde8ff, 0x1a2050, 0.9));
   const sun = new THREE.DirectionalLight(0xffffff, 0.7); sun.position.set(60, 120, -40); scene.add(sun);
   const rim = new THREE.DirectionalLight(0xbfe6ff, 0.3); rim.position.set(-60, 60, 80); scene.add(rim);
@@ -62,22 +62,62 @@
     const t = new THREE.CanvasTexture(c); t.anisotropy = 8; return t;
   }
 
-  // поле и фойе (первый этаж)
+  // кольцо вокруг трибун, как на плане: фойе первого этажа и круговой проход второго, с четырьмя выходами наружу
+  const RING_R = 42.5, GATES = [0, 90, 180, 270], GATE_HALF = 4.5;
+  const circPts = r => Array.from({ length: 160 }, (_, i) => [Math.cos(i / 160 * Math.PI * 2) * r, Math.sin(i / 160 * Math.PI * 2) * r]);
+  function ringShape(hole) {
+    const shape = toShape(circPts(RING_R));
+    shape.holes.push(new THREE.Path(hole.map(([x, z]) => new THREE.Vector2(x, -z))));
+    return shape;
+  }
+  function arcWall(group, f, y0, h, a0, a1) {
+    const steps = Math.max(2, Math.round((a1 - a0) / 3));
+    const pos = [], idx = [];
+    for (let i = 0; i < steps; i++) {
+      const t0 = (a0 + (a1 - a0) * i / steps) * Math.PI / 180, t1 = (a0 + (a1 - a0) * (i + 1) / steps) * Math.PI / 180;
+      const b = pos.length / 3;
+      pos.push(Math.cos(t0) * RING_R, y0, Math.sin(t0) * RING_R, Math.cos(t1) * RING_R, y0, Math.sin(t1) * RING_R,
+        Math.cos(t1) * RING_R, y0 + h, Math.sin(t1) * RING_R, Math.cos(t0) * RING_R, y0 + h, Math.sin(t0) * RING_R);
+      idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+    group.add(new THREE.Mesh(g, mat(f, COL.rim)));
+  }
+  function addRing(group, f, y0, h, stairs) {
+    for (let i = 0; i < GATES.length; i++) {
+      const s = GATES[i] + GATE_HALF, e = (i + 1 < GATES.length ? GATES[i + 1] : GATES[0] + 360) - GATE_HALF;
+      arcWall(group, f, y0, h, s, e);
+    }
+    GATES.forEach(g => {
+      const rad = g * Math.PI / 180, len = 9, c = RING_R + len / 2 - 1.5;
+      const road = new THREE.Mesh(new THREE.BoxGeometry(2 * GATE_HALF, 0.3, len), mat(f, COL.ground));
+      road.position.set(Math.cos(rad) * c, y0 + 0.15, Math.sin(rad) * c);
+      road.rotation.y = Math.atan2(Math.cos(rad), Math.sin(rad));
+      group.add(road);
+    });
+    if (stairs) [45, 135, 225, 315].forEach(g => {
+      const rad = g * Math.PI / 180, c = RING_R - 4;
+      const st = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.6, 4.2), mat(f, COL.stair));
+      st.position.set(Math.cos(rad) * c, y0 + 0.8, Math.sin(rad) * c);
+      group.add(st);
+    });
+  }
+  // первый этаж: фойе-кольцо под полем
   {
-    const shape = toShape(octPts(OCT_OUT));
-    shape.holes.push(new THREE.Path(octPts(OCT_IN, 0.2).map(([x, z]) => new THREE.Vector2(x, -z))));
-    const g = new THREE.ExtrudeGeometry(shape, { depth: 0.6, bevelEnabled: false, curveSegments: 1 });
+    const g = new THREE.ExtrudeGeometry(ringShape(octPts(OCT_IN, 0.2)), { depth: 0.6, bevelEnabled: false, curveSegments: 1 });
     g.rotateX(-Math.PI / 2);
-    FLOORS[1].add(new THREE.Mesh(g, mat(1, COL.slab)));
+    FLOORS[1].add(new THREE.Mesh(g, mat(1, COL.ground)));
     const court = new THREE.Mesh(new THREE.PlaneGeometry(FLOOR.w, FLOOR.d), mat(1, 0xffffff, { map: courtTexture(), roughness: 0.55 }));
     court.rotation.x = -Math.PI / 2; court.position.y = 0.02; FLOORS[1].add(court);
+    addRing(FLOORS[1], 1, 0.6, 2.2, true);
   }
-  // кольцо прохода между ярусами (верхний ярус)
+  // второй этаж: круговой проход над нижним ярусом
   {
-    const shape = toShape(octPts(OCT_OUT));
-    shape.holes.push(new THREE.Path(octPts(OCT_IN, 0.2).map(([x, z]) => new THREE.Vector2(x, -z))));
-    const g = new THREE.ShapeGeometry(shape); g.rotateX(-Math.PI / 2);
+    const g = new THREE.ShapeGeometry(ringShape(octPts(OCT_IN, 0)));
+    g.rotateX(-Math.PI / 2);
     const m = new THREE.Mesh(g, mat(3, COL.ring)); m.position.y = AISLE_H - 0.03; FLOORS[3].add(m);
+    addRing(FLOORS[3], 3, AISLE_H, 2.2, false);
   }
 
   const pickables = [], sectorMeshes = {}, sectorLabels = {}, vipMeshes = {}, vipLabels = {};
@@ -168,7 +208,7 @@
   // ---------- данные ----------
   let MATCH = null, STATE = null, SUM = null, VIS = null;
   let focus = 0, selected = null, hover = null, explodeTarget = 1, explode = 1, fly = null;
-  const HOME = { p: new THREE.Vector3(70, 60, 86), t: new THREE.Vector3(0, 5, 0) };
+  const HOME = { p: new THREE.Vector3(100, 84, 122), t: new THREE.Vector3(0, 4, 0) };
 
   const offsetOf = f => (f === 2 || f === 3 ? LIFT[f] * explode : 0);
   function applyLift() { FLOORS[2].position.y = LIFT[2] * explode; FLOORS[3].position.y = LIFT[3] * explode; }
@@ -271,9 +311,10 @@
   function actView(key) {
     const pin = actPins[key];
     if (!pin) return { p: HOME.p.clone(), t: HOME.t.clone() };
-    const out = new THREE.Vector3(pin.pos.x, 0, pin.pos.z).normalize();
-    const t = new THREE.Vector3(pin.pos.x, 6, pin.pos.z);
-    return { p: t.clone().add(out.multiplyScalar(30)).add(new THREE.Vector3(0, 9, 0)), t };
+    const w = new THREE.Vector3(pin.pos.x, pin.pos.y + offsetOf(pin.floor), pin.pos.z);
+    const out = new THREE.Vector3(w.x, 0, w.z).normalize();
+    const t = new THREE.Vector3(w.x, w.y + 3, w.z);
+    return { p: t.clone().add(out.multiplyScalar(60)).add(new THREE.Vector3(0, 22, 0)), t: new THREE.Vector3(0, 3, 0).lerp(t, 0.5) };
   }
   function select(key) {
     selected = key || null;
@@ -384,7 +425,16 @@
   function renderActs() {
     const ol = $("acts"); ol.replaceChildren();
     if (!VIS) return;
-    for (const a of VIS.activities) {
+    const list = [...VIS.activities].sort((x, y) => (x.level === 2) - (y.level === 2) || x.num - y.num);
+    let level = 0;
+    for (const a of list) {
+      const lv = a.level === 2 ? 2 : 1;
+      if (lv !== level) {
+        level = lv;
+        const hd = document.createElement("li"); hd.className = "hdr";
+        hd.textContent = lv === 1 ? "1 этаж · фойе" : "2 этаж · круговой проход";
+        ol.append(hd);
+      }
       const key = `a:${a.num}`;
       const li = document.createElement("li");
       const n = document.createElement("span"); n.className = "num"; n.textContent = a.num;
@@ -397,12 +447,12 @@
     }
   }
 
-  // точки входов на первом этаже
+  // точки входов: на выходах из кольца
   function buildEntrances() {
     if (!VIS) return;
     VIS.entrances.forEach(e => {
-      const a = e.angle * Math.PI / 180;
-      const x = Math.cos(a) * OCT_OUT.hx * 1.04, z = Math.sin(a) * OCT_OUT.hz * 1.04;
+      const a = e.angle * Math.PI / 180, r = RING_R + 4.5;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
       const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x, 0.6, z), new THREE.Vector3(x, 4.2, z)]),
         new THREE.LineBasicMaterial({ color: COL.lower, transparent: true }));
       FLOORS[1].add(line);
@@ -414,7 +464,8 @@
     const titles = [[1, "Поле и входы"], [2, "Нижний ярус"], [3, "Верхний ярус и ложи"]];
     titles.forEach(([f, text]) => {
       const lab = label(text, { size: 40, worldH: 2.2, floor: f, bg: "#87cee6", fg: "#0a1230" });
-      lab.position.set(-OCT_OUT.hx - 14, f === 1 ? 1.4 : 2.6, 0);
+      const c = -(RING_R + 8) * 0.7;
+      lab.position.set(c, f === 3 ? AISLE_H + 1.4 : f === 2 ? 2.2 : 1.4, c);
       FLOORS[f].add(lab);
     });
   }
@@ -432,23 +483,25 @@
     if (!VIS) return;
     VIS.activities.forEach(a => {
       if (a.angle == null) return;
-      const k = a.num % 2 ? 1.22 : 1.36;   // снаружи трибун; через одну точку радиус больше, чтобы метки не слипались
-      const rad = a.angle * Math.PI / 180;
-      const x = Math.cos(rad) * OCT_OUT.hx * k, z = Math.sin(rad) * OCT_OUT.hz * k;
+      const level = a.level === 2 ? 2 : 1;
+      const floor = level === 2 ? 3 : 1;
+      const base = level === 2 ? AISLE_H : 0.6;
+      const rad = a.angle * Math.PI / 180, d = Math.min(1, Math.max(0.2, a.dist ?? 0.95)) * RING_R;
+      const x = Math.cos(rad) * d, z = Math.sin(rad) * d;
       const c = document.createElement("canvas"); c.width = 128; c.height = 128;
       const tex = new THREE.CanvasTexture(c);
       const material = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: true, depthWrite: false });
-      material.userData.base = 1; dimmable[1].push(material);
+      material.userData.base = 1; dimmable[floor].push(material);
       const sp = new THREE.Sprite(material);
-      sp.scale.set(2.1, 2.1, 1); sp.position.set(x, 9.5, z); sp.renderOrder = 11;
+      sp.scale.set(2.1, 2.1, 1); sp.position.set(x, base + 8.4, z); sp.renderOrder = 11;
       sp.userData.paint = (bg, fg) => { drawPin(c, String(a.num), bg, fg); tex.needsUpdate = true; };
       sp.userData.paint("#ffffff", "#0a1230");
-      const stem = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x, 0.6, z), new THREE.Vector3(x, 8.6, z)]),
+      const stem = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x, base, z), new THREE.Vector3(x, base + 7.6, z)]),
         new THREE.LineBasicMaterial({ color: COL.lower, transparent: true }));
-      FLOORS[1].add(stem); FLOORS[1].add(sp);
+      FLOORS[floor].add(stem); FLOORS[floor].add(sp);
       const key = `a:${a.num}`;
-      sp.userData.key = key; sp.userData.floor = 1; pickables.push(sp);
-      actPins[key] = { sprite: sp, pos: new THREE.Vector3(x, 0.6, z) };
+      sp.userData.key = key; sp.userData.floor = floor; pickables.push(sp);
+      actPins[key] = { sprite: sp, pos: new THREE.Vector3(x, base, z), floor };
     });
   }
   buildFloorTitles();

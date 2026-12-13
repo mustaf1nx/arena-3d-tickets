@@ -504,6 +504,8 @@ test("активности вокруг трибун: по умолчанию 27
   assert.equal(new Set(nums).size, nums.length, "номера уникальны");
   assert.ok(acts.every(a => Number.isInteger(a.angle) && a.angle >= 0 && a.angle <= 359));
   assert.ok(acts.some(a => a.title === "Автомобиль Haval" && a.num === 4));
+  assert.equal(acts.filter(a => a.level === 1).length, 13, "на 1 этаже 13 точек");
+  assert.equal(acts.filter(a => a.level === 2).length, 14, "на 2 этаже 14 точек");
 });
 
 test("активности: дубли номеров и неверное положение отклоняются, сохранение без положения работает", async () => {
@@ -514,5 +516,9 @@ test("активности: дубли номеров и неверное пол
   const ok = await call("PUT", "/api/admin/visit", { visit: { activities: [{ num: 5, title: "Фаншоп", text: "Футболки", angle: null }] } });
   assert.equal(ok.status, 200);
   const after = (await call("GET", "/api/visit", null, { cookie: false })).json.visit.activities;
-  assert.deepEqual(after, [{ num: 5, title: "Фаншоп", text: "Футболки", angle: null }]);
+  assert.equal(after.length, 1);
+  assert.equal(after[0].num, 5);
+  assert.equal(after[0].title, "Фаншоп");
+  assert.equal(after[0].angle, null);
+  assert.equal(after[0].level, 1);
 });
