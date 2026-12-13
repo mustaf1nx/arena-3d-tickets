@@ -6,7 +6,7 @@
     for (const [k, v] of Object.entries(props)) {
       if (v == null || v === false) continue;
       if (k === "class") el.className = v;
-      else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+      else if (k.startsWith("on")) el.addEventListener(k.slice(2).toLowerCase(), v);
       else if (k === "value") el.value = v;
       else if (k === "checked") el.checked = !!v;
       else if (v === true) el.setAttribute(k, "");
@@ -90,7 +90,7 @@
   }
   function selectMatch(id) {
     if (dirty && !confirm("Несохранённые изменения будут потеряны. Продолжить?")) return;
-    current = id; draft = makeDraft(matchById(id)); dirty = false; render(); renderList();
+    current = id; draft = makeDraft(matchById(id)); dirty = false; sel = new Set(); render(); renderList();
   }
 
   // ---------- список матчей ----------
@@ -189,27 +189,42 @@
   }
 
   // ---------- вкладка «Секторы и цены» ----------
+  const SVGNS = "http://www.w3.org/2000/svg";
+  function sv(tag, attrs = {}, ...kids) {
+    const el = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, v);
+    for (const kid of kids.flat()) if (kid != null) el.append(kid instanceof Node ? kid : String(kid));
+    return el;
+  }
+  let sel = new Set(), mapMode = "status", pricesRefresh = null;
+
   function priceForRow(sector, row) {
     const o = draft.sectorPrices[sector];
     if (Number.isInteger(o)) return o;
     for (const t of draft.tiers) if (row <= t.maxRow) return t.price;
     return draft.tiers[draft.tiers.length - 1].price;
   }
-  function rangeText(sec) {
+  function bounds(sec) {
     let lo = Infinity, hi = -Infinity;
     for (let r = sec.rowMin; r <= sec.rowMax; r++) { const p = priceForRow(sec.name, r); lo = Math.min(lo, p); hi = Math.max(hi, p); }
-    return lo === hi ? money(lo) : `${money(lo)} – ${money(hi)}`;
+    return { lo, hi };
   }
-  function refreshRanges() { for (const [name, cell] of rangeCells) cell.textContent = rangeText(meta.sectors.find(s => s.name === name)); }
+  const rangeText = sec => { const { lo, hi } = bounds(sec); return lo === hi ? money(lo) : `${money(lo)} – ${money(hi)}`; };
+  const kfmt = n => (n >= 1000 ? String(Math.round(n / 100) / 10).replace(".", ",") + "к" : String(n));
+  const shortPrice = sec => { const { lo, hi } = bounds(sec); return lo === hi ? Number(lo).toLocaleString("ru-RU") + " ₸" : `${kfmt(lo)}–${kfmt(hi)} ₸`; };
+  const heat = tt => `hsl(${Math.round(215 - 175 * tt)} 70% ${Math.round(42 + 8 * tt)}%)`;
+  const sectorMeta = name => meta.sectors.find(s => s.name === name);
+  const soldOf = name => ((matchById(current).stats.bySector) || {})[name] || 0;
 
   function tiersCard() {
     const body = h("tbody");
     draft.tiers.forEach((t, idx) => {
       const last = idx === draft.tiers.length - 1;
+      const changed = () => { markDirty(); if (pricesRefresh) pricesRefresh(); };
       body.append(h("tr", {},
-        h("td", {}, bound(h("input", { type: "text", maxlength: 40, value: t.label }), v => (t.label = v))),
-        h("td", {}, last ? "и далее" : bound(h("input", { type: "number", min: 1, max: 98, value: t.maxRow }), v => { t.maxRow = Number(v); refreshRanges(); })),
-        h("td", {}, bound(h("input", { type: "number", min: 0, step: 500, value: t.price }), v => { t.price = Math.round(Number(v)); refreshRanges(); })),
+        h("td", {}, h("input", { type: "text", maxlength: 40, value: t.label, onInput: e => { t.label = e.target.value; markDirty(); } })),
+        h("td", {}, last ? "и далее" : h("input", { type: "number", min: 1, max: 98, value: t.maxRow, onInput: e => { t.maxRow = Number(e.target.value); changed(); } })),
+        h("td", {}, h("input", { type: "number", min: 0, step: 500, value: t.price, onInput: e => { t.price = Math.round(Number(e.target.value)); changed(); } })),
         h("td", {}, draft.tiers.length > 1 ? h("button", { class: "btn sm", onclick: () => { draft.tiers.splice(idx, 1); markDirty(); render(); } }, "Убрать") : null)));
     });
     return h("div", { class: "card" }, h("h3", {}, "Тарифы по рядам"),
@@ -220,51 +235,177 @@
           draft.tiers.splice(draft.tiers.length - 1, 0, { label: "Новый тариф", maxRow: Math.min(98, prev + 2), price: last.price });
           markDirty(); render();
         } }, "+ Добавить тариф") : null),
-      h("div", { class: "hint" }, "Цена зависит от ряда. Для всего сектора можно задать фиксированную цену ниже, она важнее тарифа."));
+      h("div", { class: "hint" }, "Цена зависит от ряда. Для всего сектора можно задать фиксированную цену, она важнее тарифа."));
   }
 
   function pricesTab() {
     const wrap = h("div");
-    wrap.append(tiersCard());
+    const mapRefs = new Map(), rowRefs = new Map();
+    let P = null;   // ссылки на живые элементы панели выбранных секторов
 
-    const sectors = meta.sectors, soldBy = (matchById(current).stats.bySector) || {};
-    const groupSel = h("select", {}, h("option", { value: "all" }, "Все секторы"), h("option", { value: "lower" }, "Нижний ярус"), h("option", { value: "upper" }, "Верхний ярус"));
-    const fixedIn = h("input", { type: "number", min: 0, step: 500, placeholder: "цена, ₸", style: "width:120px" });
-    const pick = () => sectors.filter(s => groupSel.value === "all" || s.tier === groupSel.value);
-    const tools = h("div", { class: "tools" },
-      groupSel,
-      h("button", { class: "btn sm", onclick: () => { pick().forEach(s => draft.closed.delete(s.name)); markDirty(); render(); } }, "Открыть"),
-      h("button", { class: "btn sm", onclick: () => { pick().forEach(s => draft.closed.add(s.name)); markDirty(); render(); } }, "Закрыть"),
-      h("span", { class: "hint" }, "·"),
-      fixedIn,
-      h("button", { class: "btn sm", onclick: () => {
-        const v = Math.round(Number(fixedIn.value));
-        if (!fixedIn.value || !(v >= 0)) { toast("Введите цену", true); return; }
-        pick().forEach(s => (draft.sectorPrices[s.name] = v)); markDirty(); render();
-      } }, "Задать фикс. цену"),
-      h("button", { class: "btn sm", onclick: () => { pick().forEach(s => delete draft.sectorPrices[s.name]); markDirty(); render(); } }, "Вернуть тариф"));
+    // ----- общее изменение: всё перерисовывается сразу, без сохранения -----
+    const applyChange = () => { markDirty(); refreshAll(); };
+    const refreshAll = () => { updateMap(); updatePanel(); updateTable(); };
+    pricesRefresh = refreshAll;
+    const selectedList = () => meta.sectors.filter(s => sel.has(s.name));
+    const setClosed = (list, closed) => { list.forEach(s => (closed ? draft.closed.add(s.name) : draft.closed.delete(s.name))); applyChange(); };
+    const setFixed = (list, v) => { list.forEach(s => { if (v == null) delete draft.sectorPrices[s.name]; else draft.sectorPrices[s.name] = v; }); applyChange(); };
 
+    // ----- схема зала -----
+    const HM = window.HALL_MAP;
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    const grow = ([x, y]) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); };
+    Object.values(HM.sectors).forEach(pts => pts.forEach(grow));
+    Object.values(HM.vip).forEach(([a, b, c, d]) => { grow([a, b]); grow([c, d]); });
+    const pad = 2;
+    const svg = sv("svg", { viewBox: `${x0 - pad} ${y0 - pad} ${x1 - x0 + 2 * pad} ${y1 - y0 + 2 * pad}`, class: "hall" },
+      sv("defs", {}, sv("pattern", { id: "hatch", width: 1.3, height: 1.3, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" },
+        sv("rect", { width: 1.3, height: 1.3, fill: "#2c3350" }), sv("line", { x1: 0, y1: 0, x2: 0, y2: 1.3, stroke: "#4b5478", "stroke-width": 0.5 }))),
+      sv("rect", { x: -HM.court[0] / 2, y: -HM.court[1] / 2, width: HM.court[0], height: HM.court[1], rx: 0.6, fill: "#202a4d", stroke: "#3b4a7e", "stroke-width": 0.2 }),
+      sv("text", { x: 0, y: 0.8, class: "court-label" }, "ПЛОЩАДКА"));
+    for (const [label, [a, b, c, d]] of Object.entries(HM.vip)) {
+      svg.append(sv("rect", { x: a, y: b, width: c - a, height: d - b, rx: 0.3, fill: "none", stroke: "#6d7aa8", "stroke-width": 0.15, "stroke-dasharray": "0.6 0.4" }),
+        sv("text", { x: (a + c) / 2, y: (b + d) / 2 + 0.45, class: "vip-label" }, label));
+    }
+    const centroid = pts => {
+      let A = 0, cx = 0, cy = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const [xa, ya] = pts[i], [xb, yb] = pts[(i + 1) % pts.length], f = xa * yb - xb * ya;
+        A += f; cx += (xa + xb) * f; cy += (ya + yb) * f;
+      }
+      return Math.abs(A) < 1e-6 ? pts[0] : [cx / (3 * A), cy / (3 * A)];
+    };
+    for (const sec of meta.sectors) {
+      const pts = HM.sectors[sec.name];
+      if (!pts) continue;
+      const [cx, cy] = centroid(pts);
+      const g = sv("g", { class: "sec" });
+      const poly = sv("polygon", { points: pts.map(q => q.join(",")).join(" ") });
+      const l1 = sv("text", { x: cx, y: cy - 0.5, class: "l1" }, sec.name);
+      const l2 = sv("text", { x: cx, y: cy + 0.8, class: "l2" });
+      const l3 = sv("text", { x: cx, y: cy + 1.9, class: "l3" });
+      g.append(poly, l1, l2, l3);
+      g.addEventListener("click", e => {
+        if (e.ctrlKey || e.shiftKey || e.metaKey) { if (sel.has(sec.name)) sel.delete(sec.name); else sel.add(sec.name); }
+        else if (sel.size === 1 && sel.has(sec.name)) sel.clear(); else sel = new Set([sec.name]);
+        buildPanel(); updateMap();
+      });
+      svg.append(g);
+      mapRefs.set(sec.name, { g, poly, l2, l3 });
+    }
+
+    function updateMap() {
+      const open = meta.sectors.filter(s => !draft.closed.has(s.name)).map(bounds);
+      const gmin = Math.min(...open.map(b => b.lo)), gmax = Math.max(...open.map(b => b.hi));
+      for (const sec of meta.sectors) {
+        const r = mapRefs.get(sec.name);
+        if (!r) continue;
+        const closed = draft.closed.has(sec.name), b = bounds(sec);
+        let fill;
+        if (closed) fill = "url(#hatch)";
+        else if (mapMode === "price") fill = heat(gmax > gmin ? ((b.lo + b.hi) / 2 - gmin) / (gmax - gmin) : 0.5);
+        else fill = sec.tier === "lower" ? "#2f6bff" : "#2352b8";
+        r.poly.setAttribute("fill", fill);
+        r.g.classList.toggle("sel", sel.has(sec.name));
+        r.g.classList.toggle("closed", closed);
+        r.l2.textContent = closed ? "закрыт" : shortPrice(sec);
+        r.l3.textContent = `продано ${soldOf(sec.name)}`;
+      }
+    }
+
+    // ----- панель выбранных секторов -----
+    const panelBox = h("div", { class: "panel" });
+    function buildPanel() {
+      panelBox.replaceChildren(); P = null;
+      const list = selectedList();
+      if (!list.length) { panelBox.append(h("h4", {}, "Сектор не выбран"), h("p", { class: "hint" }, "Нажмите на сектор на схеме. Ctrl или Shift + клик — выбрать несколько.")); return; }
+      const one = list.length === 1 ? list[0] : null;
+      const fix = h("input", { type: "number", min: 0, step: 500, placeholder: one ? "по тарифу" : "цена, ₸" });
+      if (one) fix.addEventListener("input", () => { if (fix.value === "") delete draft.sectorPrices[one.name]; else draft.sectorPrices[one.name] = Math.round(Number(fix.value)); applyChange(); });
+      P = { list, one, fix, status: h("div", { class: "pstatus" }), info: h("div", { class: "hint" }), price: h("div", { class: "pprice" }) };
+      const parts = [
+        h("h4", {}, one ? `Сектор ${one.name}` : `Выбрано секторов: ${list.length}`),
+        P.status, P.info, P.price,
+        h("div", { class: "pbtns" },
+          h("button", { class: "btn danger", onclick: () => setClosed(list, true) }, "Закрыть для продажи"),
+          h("button", { class: "btn primary", onclick: () => setClosed(list, false) }, "Открыть для продажи")),
+        h("label", { class: "f", style: "margin-top:12px" }, h("span", {}, one ? "Фиксированная цена сектора, ₸" : "Фиксированная цена для выбранных, ₸"), fix),
+        one ? h("div", { class: "hint" }, "Пусто — цена по тарифам.") : h("div", { class: "pbtns" },
+          h("button", { class: "btn sm", onclick: () => { const v = Math.round(Number(fix.value)); if (!fix.value || !(v >= 0)) { toast("Введите цену", true); return; } setFixed(list, v); } }, "Задать цену"),
+          h("button", { class: "btn sm", onclick: () => { fix.value = ""; setFixed(list, null); } }, "Вернуть тариф")),
+        one ? h("button", { class: "btn sm", style: "margin-top:10px", onclick: () => { fix.value = ""; setFixed([one], null); } }, "Вернуть тариф") : null];
+      panelBox.append(...parts.filter(Boolean));
+      updatePanel();
+    }
+    function updatePanel() {
+      if (!P) return;
+      const { list, one, fix } = P;
+      const closedN = list.filter(s => draft.closed.has(s.name)).length;
+      if (one) {
+        const closed = draft.closed.has(one.name);
+        P.status.textContent = closed ? "Закрыт для продажи" : "В продаже"; P.status.className = "pstatus " + (closed ? "bad" : "ok");
+        P.info.textContent = `${one.tier === "lower" ? "Нижний" : "Верхний"} ярус · ряды ${one.rowMin}–${one.rowMax} · мест ${one.sellable} · продано ${soldOf(one.name)}`;
+        P.price.textContent = "Цена: " + rangeText(one);
+        if (document.activeElement !== fix) fix.value = Number.isInteger(draft.sectorPrices[one.name]) ? draft.sectorPrices[one.name] : "";
+      } else {
+        P.status.textContent = `В продаже: ${list.length - closedN}, закрыто: ${closedN}`; P.status.className = "pstatus";
+        P.info.textContent = list.map(s => s.name).join(", ");
+        P.price.textContent = "";
+      }
+    }
+
+    // ----- панель инструментов над схемой -----
+    const pick = f => { sel = new Set(meta.sectors.filter(f).map(s => s.name)); buildPanel(); updateMap(); };
+    const modeBtn = (k, label) => h("button", { class: "btn sm" + (mapMode === k ? " active" : ""), onclick: e => {
+      mapMode = k; e.target.parentElement.querySelectorAll(".btn").forEach(b => b.classList.remove("active")); e.target.classList.add("active"); updateMap();
+    } }, label);
+    const toolbar = h("div", { class: "tools" },
+      h("span", { class: "hint" }, "Выбрать:"),
+      h("button", { class: "btn sm", onclick: () => pick(() => true) }, "Все"),
+      h("button", { class: "btn sm", onclick: () => pick(s => s.tier === "lower") }, "Нижний ярус"),
+      h("button", { class: "btn sm", onclick: () => pick(s => s.tier === "upper") }, "Верхний ярус"),
+      h("button", { class: "btn sm", onclick: () => pick(s => draft.closed.has(s.name)) }, "Закрытые"),
+      h("button", { class: "btn sm", onclick: () => pick(() => false) }, "Снять выбор"),
+      h("span", { class: "sp" }),
+      h("span", { class: "hint" }, "Показать:"), modeBtn("status", "Статус"), modeBtn("price", "Цены"));
+
+    // ----- таблица -----
     const body = h("tbody");
-    for (const sec of sectors) {
-      const closed = draft.closed.has(sec.name);
-      const cell = h("td", {}, rangeText(sec));
-      rangeCells.set(sec.name, cell);
-      const chk = h("input", { type: "checkbox", checked: !closed });
-      const row = h("tr", { class: closed ? "off" : "" });
-      chk.addEventListener("change", () => { if (chk.checked) draft.closed.delete(sec.name); else draft.closed.add(sec.name); row.className = chk.checked ? "" : "off"; markDirty(); });
-      const fix = h("input", { type: "number", min: 0, step: 500, placeholder: "по тарифу", value: Number.isInteger(draft.sectorPrices[sec.name]) ? draft.sectorPrices[sec.name] : "" });
+    for (const sec of meta.sectors) {
+      const row = h("tr");
+      const chk = h("input", { type: "checkbox" });
+      chk.addEventListener("change", () => setClosed([sec], !chk.checked));
+      const fix = h("input", { type: "number", min: 0, step: 500, placeholder: "по тарифу" });
       fix.addEventListener("input", () => {
         if (fix.value === "") delete draft.sectorPrices[sec.name]; else draft.sectorPrices[sec.name] = Math.round(Number(fix.value));
-        cell.textContent = rangeText(sec); markDirty();
+        applyChange();
       });
+      const cell = h("td");
       row.append(h("td", {}, h("b", {}, sec.name)), h("td", {}, sec.tier === "lower" ? "Нижний" : "Верхний"), h("td", {}, `${sec.rowMin}–${sec.rowMax}`),
-        h("td", {}, sec.sellable), h("td", {}, soldBy[sec.name] || 0), h("td", {}, chk), h("td", {}, fix), cell);
+        h("td", {}, sec.sellable), h("td", {}, soldOf(sec.name)), h("td", {}, chk), h("td", {}, fix), cell);
+      row.addEventListener("click", e => { if (e.target.tagName !== "INPUT") { sel = new Set([sec.name]); buildPanel(); updateMap(); } });
+      rowRefs.set(sec.name, { row, chk, fix, cell });
       body.append(row);
     }
-    wrap.append(h("div", { class: "card" }, h("h3", {}, "Секторы"),
-      h("div", { class: "hint", style: "margin-bottom:8px" }, "Снимите галочку «В продаже», чтобы закрыть сектор для этого матча. Уже купленные билеты остаются действительными."),
-      tools,
-      h("table", {}, h("thead", {}, h("tr", {}, ...["Сектор", "Ярус", "Ряды", "Мест", "Продано", "В продаже", "Фикс. цена, ₸", "Цена"].map(x => h("th", {}, x)))), body)));
+    function updateTable() {
+      for (const sec of meta.sectors) {
+        const r = rowRefs.get(sec.name), closed = draft.closed.has(sec.name);
+        r.row.className = closed ? "off" : "";
+        r.chk.checked = !closed;
+        if (document.activeElement !== r.fix) r.fix.value = Number.isInteger(draft.sectorPrices[sec.name]) ? draft.sectorPrices[sec.name] : "";
+        r.cell.textContent = rangeText(sec);
+      }
+    }
+
+    wrap.append(
+      h("div", { class: "card" }, h("h3", {}, "Схема зала"),
+        h("div", { class: "hint", style: "margin-bottom:8px" }, "Изменения видны на схеме сразу, до сохранения. Закрытый сектор штрихуется. Нажмите «Сохранить», чтобы применить на сайте."),
+        toolbar,
+        h("div", { class: "hallwrap" }, h("div", {}, svg), panelBox)),
+      tiersCard(),
+      h("div", { class: "card" }, h("h3", {}, "Все секторы списком"),
+        h("table", {}, h("thead", {}, h("tr", {}, ...["Сектор", "Ярус", "Ряды", "Мест", "Продано", "В продаже", "Фикс. цена, ₸", "Цена"].map(x => h("th", {}, x)))), body)));
+    buildPanel(); refreshAll();
     return wrap;
   }
 

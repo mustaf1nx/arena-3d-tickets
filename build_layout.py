@@ -133,6 +133,18 @@ def main():
         widths = [sum(b - a for a, b in iv) for iv in bounds]
         print(f"{name} {kind:5} rows {rmin}-{rmin + rows - 1} pitch {pitch:.2f} m depth {t1 - t0:.1f} m width front {widths[0]:.1f} back {widths[-1]:.1f}")
 
+    # 2D-схема зала для админ-панели: контуры секторов (метры), площадка и VIP-ложи
+    polys = {n: [[round(x, 2), round(z, 2)] for x, z in poly] for n, (_, poly) in shapes.items()}
+    vip = {}
+    for label, sector, side in (("VIP 2", "D2", "top"), ("VIP 1", "D4", "top"), ("VIP 3", "D6", "top"), ("VIP 4", "B6", "bottom")):
+        xs = [p[0] for p in polys[sector]]
+        zs = [p[1] for p in polys[sector]]
+        z0, z1 = (min(zs) - 3.4, min(zs) - 1.2) if side == "top" else (max(zs) + 1.2, max(zs) + 3.4)
+        vip[label] = [round(min(xs), 2), round(z0, 2), round(max(xs), 2), round(z1, 2)]
+    hall = {"court": [round(38.8 * 13 / S, 1), round(23.0 * 13 / S, 1)], "sectors": polys, "vip": vip}
+    (here / "public" / "hall-map.js").write_text("window.HALL_MAP = " + json.dumps(hall, ensure_ascii=False, separators=(",", ":")) + ";\n", encoding="utf-8")
+    print("saved hall-map.js")
+
     data = {"scale": S, "sectors": sectors}
     (here / "public" / "layout-data.js").write_text("window.LAYOUT = " + json.dumps(data, separators=(",", ":")) + ";\n", encoding="utf-8")
     print("saved layout-data.js")
