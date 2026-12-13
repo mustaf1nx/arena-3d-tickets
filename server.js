@@ -601,6 +601,7 @@ async function main() {
     await store.save(state);
   }
   if (!state.visit) { state.visit = VIS.defaultVisit(); await store.save(state); }
+  if (state.visit.activities.some(a => a.num === undefined)) { state.visit.activities = VIS.defaultVisit().activities; await store.save(state); }
   if (!state.vipInfo) { state.vipInfo = VI.defaultInfo(); await store.save(state); }
   for (const m of state.matches) {
     if (m.awayLogo === undefined) m.awayLogo = null;

@@ -496,3 +496,23 @@ test("как пройти: маршрут на билете называет в�
   assert.ok(info.json.route.some(s => /Ряд \d+, место \d+/.test(s)));
   assert.ok(info.json.route.some(s => /ярус/.test(s)));
 });
+
+test("активности вокруг трибун: по умолчанию 27 точек с номерами и положением", () => {
+  const acts = require("../lib/visit").defaultVisit().activities;
+  assert.equal(acts.length, 27);
+  const nums = acts.map(a => a.num);
+  assert.equal(new Set(nums).size, nums.length, "номера уникальны");
+  assert.ok(acts.every(a => Number.isInteger(a.angle) && a.angle >= 0 && a.angle <= 359));
+  assert.ok(acts.some(a => a.title === "Автомобиль Haval" && a.num === 4));
+});
+
+test("активности: дубли номеров и неверное положение отклоняются, сохранение без положения работает", async () => {
+  const dup = await call("PUT", "/api/admin/visit", { visit: { activities: [{ num: 3, title: "А" }, { num: 3, title: "Б" }] } });
+  assert.equal(dup.status, 400);
+  const bad = await call("PUT", "/api/admin/visit", { visit: { activities: [{ num: 5, title: "А", angle: 400 }] } });
+  assert.equal(bad.status, 400);
+  const ok = await call("PUT", "/api/admin/visit", { visit: { activities: [{ num: 5, title: "Фаншоп", text: "Футболки", angle: null }] } });
+  assert.equal(ok.status, 200);
+  const after = (await call("GET", "/api/visit", null, { cookie: false })).json.visit.activities;
+  assert.deepEqual(after, [{ num: 5, title: "Фаншоп", text: "Футболки", angle: null }]);
+});

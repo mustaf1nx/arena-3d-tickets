@@ -186,6 +186,7 @@
     return s.tier === "lower" ? COL.lower : COL.upper;
   }
   function paint() {
+    Object.keys(actPins).forEach(key => actPins[key].sprite.userData.paint(selected === key ? "#f0c179" : "#ffffff", "#0a1230"));
     Object.keys(sectorMeshes).forEach(name => {
       const c = new THREE.Color(sectorColor(name));
       if (hover === name && selected !== name) c.lerp(new THREE.Color(0xffffff), 0.35);
@@ -221,7 +222,11 @@
     tip.replaceChildren();
     const b = document.createElement("b");
     const sm = document.createElement("small");
-    if (VIP_SECTOR[key]) {
+    if (key.startsWith("a:")) {
+      const a = VIS && VIS.activities.find(x => `a:${x.num}` === key);
+      b.textContent = a ? `${a.num}. ${a.title}` : "Активность";
+      sm.textContent = "Вокруг трибун · нажмите, чтобы показать в списке";
+    } else if (VIP_SECTOR[key]) {
       const v = SUM && SUM.vip && SUM.vip[key];
       b.textContent = key;
       sm.textContent = !v ? "" : v.open ? `Свободно ${v.seats - v.sold.length} из ${v.seats} · смотреть и купить` : "Не продаётся на этот матч";
@@ -263,16 +268,23 @@
     const c = new THREE.Vector3(v.center[0], v.center[1] + off, v.center[2]);
     return { p: new THREE.Vector3(c.x - sec.n[0] * 14, c.y + 5, c.z - sec.n[1] * 14), t: c };
   }
+  function actView(key) {
+    const pin = actPins[key];
+    if (!pin) return { p: HOME.p.clone(), t: HOME.t.clone() };
+    const out = new THREE.Vector3(pin.pos.x, 0, pin.pos.z).normalize();
+    const t = new THREE.Vector3(pin.pos.x, 6, pin.pos.z);
+    return { p: t.clone().add(out.multiplyScalar(30)).add(new THREE.Vector3(0, 9, 0)), t };
+  }
   function select(key) {
     selected = key || null;
-    paint(); renderSelected(); renderSteps();
+    paint(); renderSelected(); renderSteps(); renderActs();
     if (!selected) { flyHome(); } else {
-      const view = VIP_SECTOR[selected] ? vipView(selected) : sectorView(selected);
+      const view = selected.startsWith("a:") ? actView(selected) : VIP_SECTOR[selected] ? vipView(selected) : sectorView(selected);
       flyTo(view.p, view.t);
     }
     const url = new URL(location.href);
     url.searchParams.delete("sector"); url.searchParams.delete("vip");
-    if (selected) url.searchParams.set(VIP_SECTOR[selected] ? "vip" : "sector", selected);
+    if (selected && !selected.startsWith("a:")) url.searchParams.set(VIP_SECTOR[selected] ? "vip" : "sector", selected);
     history.replaceState(null, "", url.pathname + url.search);
   }
   function flyHome() { flyTo(HOME.p.clone(), HOME.t.clone()); }
@@ -309,10 +321,21 @@
       row("Свободно мест", free.toLocaleString("ru-RU"));
     }
   }
+  function renderActivityCard(card, btn) {
+    const a = VIS && VIS.activities.find(x => `a:${x.num}` === selected);
+    card.classList.remove("hidden");
+    btn.classList.add("hidden");
+    $("selKind").textContent = "Вокруг трибун";
+    $("selName").textContent = a ? `${a.num}. ${a.title}` : "";
+    $("selFree").textContent = a && a.text ? a.text : "";
+    $("selPrice").textContent = "";
+  }
   function renderSelected() {
     const card = $("selCard"), btn = $("selBtn");
+    if (selected && selected.startsWith("a:")) { renderActivityCard(card, btn); return; }
     if (!selected || !SUM) { card.classList.add("hidden"); return; }
     card.classList.remove("hidden");
+    btn.classList.remove("hidden");
     if (VIP_SECTOR[selected]) {
       const v = SUM.vip[selected];
       const free = v.open ? v.seats - v.sold.length : 0;
@@ -359,14 +382,18 @@
     VIS.rules.forEach(add);
   }
   function renderActs() {
-    const ul = $("acts"); ul.replaceChildren();
+    const ol = $("acts"); ol.replaceChildren();
     if (!VIS) return;
     for (const a of VIS.activities) {
+      const key = `a:${a.num}`;
       const li = document.createElement("li");
-      const b = document.createElement("b"); b.textContent = a.title;
-      li.append(b);
-      if (a.text) { li.append(document.createElement("br"), document.createTextNode(a.text)); }
-      ul.append(li);
+      const n = document.createElement("span"); n.className = "num"; n.textContent = a.num;
+      const tx = document.createElement("span"); tx.textContent = a.title;
+      li.append(n, tx);
+      if (selected === key) li.classList.add("on");
+      if (a.angle == null) li.classList.add("nomap");
+      else li.addEventListener("click", () => select(key));
+      ol.append(li);
     }
   }
 
@@ -389,6 +416,39 @@
       const lab = label(text, { size: 40, worldH: 2.2, floor: f, bg: "#87cee6", fg: "#0a1230" });
       lab.position.set(-OCT_OUT.hx - 14, f === 1 ? 1.4 : 2.6, 0);
       FLOORS[f].add(lab);
+    });
+  }
+  // метки активностей вокруг трибун (фойе)
+  const actPins = {};
+  function drawPin(c, text, bg, fg) {
+    const g = c.getContext("2d"), w = c.width, r = w / 2;
+    g.clearRect(0, 0, w, w);
+    g.fillStyle = bg; g.beginPath(); g.arc(r, r, r - 6, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = "#0a1230"; g.lineWidth = 6; g.stroke();
+    g.fillStyle = fg; g.font = `600 ${Math.round(w * 0.52)}px Oswald, "Segoe UI", sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(text, r, r + 3);
+  }
+  function buildActivities() {
+    if (!VIS) return;
+    VIS.activities.forEach(a => {
+      if (a.angle == null) return;
+      const k = a.num % 2 ? 1.22 : 1.36;   // снаружи трибун; через одну точку радиус больше, чтобы метки не слипались
+      const rad = a.angle * Math.PI / 180;
+      const x = Math.cos(rad) * OCT_OUT.hx * k, z = Math.sin(rad) * OCT_OUT.hz * k;
+      const c = document.createElement("canvas"); c.width = 128; c.height = 128;
+      const tex = new THREE.CanvasTexture(c);
+      const material = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: true, depthWrite: false });
+      material.userData.base = 1; dimmable[1].push(material);
+      const sp = new THREE.Sprite(material);
+      sp.scale.set(2.1, 2.1, 1); sp.position.set(x, 9.5, z); sp.renderOrder = 11;
+      sp.userData.paint = (bg, fg) => { drawPin(c, String(a.num), bg, fg); tex.needsUpdate = true; };
+      sp.userData.paint("#ffffff", "#0a1230");
+      const stem = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x, 0.6, z), new THREE.Vector3(x, 8.6, z)]),
+        new THREE.LineBasicMaterial({ color: COL.lower, transparent: true }));
+      FLOORS[1].add(stem); FLOORS[1].add(sp);
+      const key = `a:${a.num}`;
+      sp.userData.key = key; sp.userData.floor = 1; pickables.push(sp);
+      actPins[key] = { sprite: sp, pos: new THREE.Vector3(x, 0.6, z) };
     });
   }
   buildFloorTitles();
@@ -443,6 +503,7 @@
       }
     } catch (_) { /* схема работает и без данных */ }
     buildEntrances();
+    buildActivities();
     renderMatch(); renderRules(); renderActs(); renderSteps(); paint();
     const q = new URLSearchParams(location.search);
     const want = q.get("vip") || q.get("sector");

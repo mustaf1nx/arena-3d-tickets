@@ -600,15 +600,24 @@
     const renderActs = () => {
       actBox.replaceChildren();
       visitDraft.activities.forEach((a, i) => {
+        const num = h("input", { type: "number", min: 1, max: 99, value: a.num, style: "width:80px" });
+        num.addEventListener("input", () => { a.num = Number(num.value); markVisitDirty(); });
         const title = h("input", { type: "text", maxlength: 60, value: a.title, placeholder: "Название" });
         title.addEventListener("input", () => { a.title = title.value; markVisitDirty(); });
-        const text = h("input", { type: "text", maxlength: 200, value: a.text, placeholder: "Коротко, что там будет" });
+        const text = h("input", { type: "text", maxlength: 200, value: a.text || "", placeholder: "Описание (необязательно)" });
         text.addEventListener("input", () => { a.text = text.value; markVisitDirty(); });
-        actBox.append(h("div", { class: "slide", style: "grid-template-columns:1fr 1fr auto" },
-          h("div", { class: "ctl" }, h("div", { class: "line" }, title)), h("div", { class: "ctl" }, h("div", { class: "line" }, text)),
+        const angle = h("input", { type: "number", min: 0, max: 359, value: a.angle ?? "", placeholder: "не на схеме", style: "width:130px" });
+        angle.addEventListener("input", () => { a.angle = angle.value === "" ? null : Number(angle.value); markVisitDirty(); });
+        actBox.append(h("div", { class: "slide", style: "grid-template-columns:80px 1fr 150px auto" },
+          h("div", { class: "ctl" }, h("div", { class: "line" }, h("span", { class: "hint" }, "Номер:")), h("div", { class: "line" }, num)),
+          h("div", { class: "ctl" }, h("div", { class: "line" }, title), h("div", { class: "line" }, text)),
+          h("div", { class: "ctl" }, h("div", { class: "line" }, h("span", { class: "hint" }, "Градусов на схеме:")), h("div", { class: "line" }, angle)),
           h("div", {}, h("button", { class: "btn sm danger", onclick: () => { visitDraft.activities.splice(i, 1); markVisitDirty(); renderActs(); } }, "Убрать"))));
       });
-      if (visitDraft.activities.length < 8) actBox.append(h("button", { class: "btn sm", onclick: () => { visitDraft.activities.push({ title: "", text: "" }); markVisitDirty(); renderActs(); } }, "+ Добавить"));
+      if (visitDraft.activities.length < 60) actBox.append(h("button", { class: "btn sm", onclick: () => {
+        const next = Math.max(0, ...visitDraft.activities.map(x => Number(x.num) || 0)) + 1;
+        visitDraft.activities.push({ num: Math.min(99, next), title: "", text: "", angle: null }); markVisitDirty(); renderActs();
+      } }, "+ Добавить"));
     };
     renderActs();
 
@@ -620,7 +629,7 @@
       h("div", { class: "card" }, h("h3", {}, "Время"), field("Двери открываются", doors, "Текст после слов «Двери открываются»")),
       h("div", { class: "card" }, h("h3", {}, "Входы"), h("p", { class: "hint" }, "Положение на схеме: 0 — справа, 90 — спереди, 180 — слева, 270 — сзади. Сектора через запятую; * — вход для всех секторов. Если для сектора нет входа, маршрут покажет все входы."), entBox),
       h("div", { class: "card" }, h("h3", {}, "Правила"), field("Правила, по одному в строке", rules, "До 12 пунктов")),
-      h("div", { class: "card" }, h("h3", {}, "Что будет на матче"), h("p", { class: "hint" }, "Это второстепенная часть страницы: фан-зоны, фаншоп, музыка и т. п."), actBox),
+      h("div", { class: "card" }, h("h3", {}, "Что будет на матче"), h("p", { class: "hint" }, "Вокруг трибун, на фойе. Номер — как на плане. Градусы — направление от центра арены: 0 — справа, 90 — спереди, 180 — слева, 270 — сзади. Без градусов точка есть в списке, но не на схеме."), actBox),
       h("div", { class: "savebar", style: "margin: 20px -24px -90px" }, visitMsg, visitSaveBtn)));
   }
   async function saveVisit() {

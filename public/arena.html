@@ -53,8 +53,14 @@
   .steps small { display: block; color: var(--mute); margin-top: 2px; }
   ul.plain { margin: 0; padding: 0 0 0 18px; font-size: 14px; }
   ul.plain li { margin: 4px 0; }
-  .acts li { margin: 8px 0; }
-  .acts b { color: var(--sky); }
+  .acts-list { margin: 0; padding: 0; list-style: none; font-size: 14px; }
+  .acts-list li { display: flex; gap: 10px; align-items: center; padding: 6px 4px; border-top: 1px solid var(--line); cursor: pointer; border-radius: 8px; }
+  .acts-list li:first-child { border-top: 0; }
+  .acts-list li:hover { background: rgba(255, 255, 255, .06); }
+  .acts-list li.on { color: var(--gold); background: rgba(240, 193, 121, .1); }
+  .acts-list li.nomap { cursor: default; opacity: .8; }
+  .acts-list li.nomap:hover { background: none; }
+  .acts-list .num { flex: none; width: 26px; height: 26px; border-radius: 50%; background: #fff; color: #0a1230; font-weight: 800; font-size: 12px; display: grid; place-items: center; }
   .note { color: var(--mute); font-size: 13px; margin: 10px 0 0; }
   .hidden { display: none !important; }
 
@@ -130,8 +136,9 @@
     </section>
 
     <section class="card">
-      <h2>Что будет на матче</h2>
-      <ul class="plain acts" id="acts"></ul>
+      <h2>Вокруг трибун</h2>
+      <ul class="acts-list" id="acts"></ul>
+      <p class="note">Нажмите на номер или название, покажем точку на схеме.</p>
     </section>
   </aside>
 </div>
