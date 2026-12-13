@@ -3,6 +3,7 @@ const crypto = require("crypto");
 const path = require("path");
 const store = require("./lib/store");
 const L = require("./lib/logic");
+const B = require("./lib/boards");
 
 const PORT = Number(process.env.PORT) || 3000;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
@@ -13,7 +14,9 @@ if (!SESSION_SECRET) {
 }
 if (!ADMIN_PASSWORD) console.warn("ADMIN_PASSWORD не задан: вход в админ-панель отключён");
 
-let state = { matches: [], orders: [] };
+let state = { matches: [], orders: [], boards: B.defaultBoards() };
+const mediaIds = new Map();   // id картинки -> время загрузки
+const mediaHas = id => mediaIds.has(id);
 const soldByMatch = new Map();   // matchId -> Set(индексы мест из оплаченных, не отменённых заказов)
 
 function rebuildIndex() {
@@ -27,7 +30,9 @@ function rebuildIndex() {
 }
 const realSold = id => soldByMatch.get(id) || new Set();
 const findMatch = id => state.matches.find(m => m.id === id);
-const publicInfo = m => ({ id: m.id, title: m.title, home: m.home, away: m.away, venue: m.venue, startsAt: m.startsAt, status: m.status });
+const mediaUrl = id => (id ? "/media/" + id : null);
+const publicInfo = m => ({ id: m.id, title: m.title, home: m.home, away: m.away, venue: m.venue, startsAt: m.startsAt, status: m.status,
+  awayLogo: mediaUrl(m.awayLogo), cubeImage: mediaUrl(m.cubeImage), cubeInfo: m.cubeInfo !== false });
 
 function soldUnion(m) {
   const set = new Set(realSold(m.id));
@@ -103,7 +108,8 @@ app.use((req, res, next) => {
   next();
 });
 app.use("/api", (req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
-app.use(express.json({ limit: "100kb" }));
+const smallJson = express.json({ limit: "100kb" });
+app.use((req, res, next) => (req.path === "/api/admin/media" ? next() : smallJson(req, res, next)));
 
 // защита от межсайтовых запросов: у изменяющих запросов Origin должен совпадать с хостом
 app.use("/api", (req, res, next) => {
@@ -188,6 +194,43 @@ app.post("/api/matches/:id/orders", limiter("order", 20, 60e3), async (req, res)
   res.status(201).json({ orderId: order.id, total: order.total, seats });
 });
 
+// ---------- рекламные борты и картинки ----------
+const MIMES = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" };
+function sniffImage(b) {
+  if (b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return "png";
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpg";
+  if (b.length > 12 && b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP") return "webp";
+  return null;
+}
+function nextMatch() {
+  const now = Date.now();
+  const m = state.matches
+    .filter(x => x.status === "on_sale" && new Date(x.startsAt).getTime() > now - 3 * 3600e3)
+    .sort((a, b) => a.startsAt.localeCompare(b.startsAt))[0];
+  return m ? { id: m.id, startsAt: m.startsAt, home: m.home, away: m.away, awayLogo: mediaUrl(m.awayLogo) } : null;
+}
+async function gcMedia() {
+  try {
+    const used = new Set();
+    for (const s of state.boards.slides) if (s.imageId) used.add(s.imageId);
+    for (const m of state.matches) { if (m.awayLogo) used.add(m.awayLogo); if (m.cubeImage) used.add(m.cubeImage); }
+    const now = Date.now();
+    for (const [id, created] of [...mediaIds]) {
+      if (!used.has(id) && now - created > 15 * 60e3) { await store.deleteMedia(id); mediaIds.delete(id); }
+    }
+  } catch (err) { console.error("media gc:", err.message); }
+}
+
+app.get("/api/boards", (req, res) => {
+  res.json({ slides: state.boards.slides.filter(s => s.enabled).map(B.withUrl), nextMatch: nextMatch(), clubLogo: "/logo.png" });
+});
+app.get("/media/:id", async (req, res) => {
+  const m = await store.getMedia(req.params.id);
+  if (!m) return res.status(404).end();
+  res.set({ "Content-Type": m.mime, "Cache-Control": "public, max-age=31536000, immutable", "Content-Security-Policy": "default-src 'none'; sandbox", "Content-Disposition": "inline" });
+  res.send(m.data);
+});
+
 // ---------- админ-панель: вход ----------
 function requireAdmin(req, res, next) {
   if (!validToken(cookieOf(req, "fc_admin"))) return res.status(401).json({ error: "unauthorized" });
@@ -232,7 +275,7 @@ admin.post("/matches", async (req, res) => {
     base = { ...JSON.parse(JSON.stringify(src)), id: L.newId("m_"), status: "draft", createdAt: new Date().toISOString() };
     base.title = `${src.title} (копия)`.slice(0, 120);
   }
-  const { errors, match } = L.cleanMatch(b, base);
+  const { errors, match } = L.cleanMatch(b, base, { mediaHas });
   if (errors.length) return res.status(400).json({ error: "validation", details: errors });
   match.status = L.STATUSES.includes(b.status) ? b.status : "draft";
   state.matches.push(match);
@@ -244,11 +287,12 @@ admin.put("/matches/:id", async (req, res) => {
   const idx = state.matches.findIndex(m => m.id === req.params.id);
   if (idx < 0) return res.status(404).json({ error: "not_found" });
   const old = state.matches[idx];
-  const { errors, match } = L.cleanMatch(req.body || {}, old);
+  const { errors, match } = L.cleanMatch(req.body || {}, old, { mediaHas });
   if (errors.length) return res.status(400).json({ error: "validation", details: errors });
   match.id = old.id; match.createdAt = old.createdAt; match.demoSeed = old.demoSeed;
   state.matches[idx] = match;
   if (!await persist(res, null, () => { state.matches[idx] = old; })) return;
+  gcMedia();
   res.json(adminMatch(match));
 });
 
@@ -261,6 +305,7 @@ admin.delete("/matches/:id", async (req, res) => {
   state.matches.splice(idx, 1);
   state.orders = state.orders.filter(o => o.matchId !== m.id);
   if (!await persist(res, null, () => { state.matches.splice(idx, 0, m); state.orders.push(...removedOrders); })) return;
+  gcMedia();
   res.json({ ok: true });
 });
 
@@ -297,6 +342,29 @@ admin.get("/orders.csv", (req, res) => {
   res.set({ "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="orders.csv"' });
   res.send("\ufeff" + rows.map(r => r.map(csvCell).join(";")).join("\r\n"));
 });
+admin.get("/boards", (req, res) => res.json({ slides: state.boards.slides.map(B.withUrl), nextMatch: nextMatch(), clubLogo: "/logo.png" }));
+admin.put("/boards", async (req, res) => {
+  const { errors, slides } = B.cleanSlides((req.body || {}).slides, mediaHas);
+  if (errors.length) return res.status(400).json({ error: "validation", details: errors });
+  const old = state.boards;
+  state.boards = { slides };
+  if (!await persist(res, null, () => { state.boards = old; })) return;
+  gcMedia();
+  res.json({ slides: slides.map(B.withUrl), nextMatch: nextMatch(), clubLogo: "/logo.png" });
+});
+admin.post("/media", limiter("upload", 40, 10 * 60e3), express.json({ limit: "3mb" }), async (req, res) => {
+  const b64 = req.body && req.body.data;
+  if (typeof b64 !== "string" || b64.length < 60 || b64.length > 2.6e6) return res.status(400).json({ error: "bad_image" });
+  const buf = Buffer.from(b64, "base64");
+  if (buf.length < 64 || buf.length > 1.9e6) return res.status(400).json({ error: "bad_image" });
+  const ext = sniffImage(buf);
+  if (!ext) return res.status(400).json({ error: "bad_image_type" });
+  if (mediaIds.size >= 300) return res.status(409).json({ error: "too_many_images" });
+  const id = crypto.randomBytes(8).toString("hex") + "." + ext;
+  try { await store.putMedia(id, MIMES[ext], buf); } catch (err) { console.error("media save:", err.message); return res.status(503).json({ error: "storage_unavailable" }); }
+  mediaIds.set(id, Date.now());
+  res.status(201).json({ id, url: "/media/" + id });
+});
 app.use("/api/admin", admin);
 
 app.use("/api", (req, res) => res.status(404).json({ error: "not_found" }));
@@ -319,10 +387,17 @@ async function main() {
   const loaded = await store.load();
   if (loaded && Array.isArray(loaded.matches) && Array.isArray(loaded.orders)) state = loaded;
   else {
-    state = { matches: [L.defaultMatch({ title: "Футзал · Название матча", status: "on_sale", demoFill: 0.3 })], orders: [] };
+    state = { matches: [L.defaultMatch({ title: "Футзал · Название матча", status: "on_sale", demoFill: 0.3 })], orders: [], boards: B.defaultBoards() };
     await store.save(state);
     console.log("создан демо-матч");
   }
+  if (!state.boards || !Array.isArray(state.boards.slides)) { state.boards = B.defaultBoards(); await store.save(state); }
+  for (const m of state.matches) {
+    if (m.awayLogo === undefined) m.awayLogo = null;
+    if (m.cubeImage === undefined) m.cubeImage = null;
+    if (m.cubeInfo === undefined) m.cubeInfo = true;
+  }
+  for (const m of await store.listMedia()) mediaIds.set(m.id, m.createdAt);
   rebuildIndex();
   app.listen(PORT, () => console.log(`FC Semey Tickets: http://localhost:${PORT} (хранилище: ${store.mode()})`));
 }

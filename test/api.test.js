@@ -8,6 +8,7 @@ const fs = require("node:fs");
 const PORT = 3900 + Math.floor(Math.random() * 90);
 const BASE = `http://127.0.0.1:${PORT}`;
 const DATA = path.join(os.tmpdir(), `fc-test-${process.pid}.json`);
+const MEDIA = path.join(os.tmpdir(), `fc-media-${process.pid}`);
 let proc, cookie = "";
 
 async function call(method, url, body, opts = {}) {
@@ -22,7 +23,7 @@ async function call(method, url, body, opts = {}) {
 test.before(async () => {
   fs.rmSync(DATA, { force: true });
   proc = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {
-    env: { ...process.env, PORT: String(PORT), DATA_FILE: DATA, ADMIN_PASSWORD: "pw-for-tests", SESSION_SECRET: "test-secret", DATABASE_URL: "" },
+    env: { ...process.env, PORT: String(PORT), DATA_FILE: DATA, MEDIA_DIR: MEDIA, ADMIN_PASSWORD: "pw-for-tests", SESSION_SECRET: "test-secret", DATABASE_URL: "" },
     stdio: "ignore",
   });
   for (let i = 0; i < 50; i++) {
@@ -31,7 +32,7 @@ test.before(async () => {
   }
   throw new Error("сервер не запустился");
 });
-test.after(() => { proc.kill(); fs.rmSync(DATA, { force: true }); });
+test.after(() => { proc.kill(); fs.rmSync(DATA, { force: true }); fs.rmSync(MEDIA, { recursive: true, force: true }); });
 
 let matchId, freeSeat;
 const order = (seats, extra = {}) => call("POST", `/api/matches/${matchId}/orders`, { seats, name: "Иван Петров", phone: "+7 777 123 45 67", ...extra }, { cookie: false });
@@ -163,6 +164,69 @@ test("копия матча, удаление, CSV", async () => {
   const csv = await call("GET", `/api/admin/orders.csv?matchId=${matchId}`);
   assert.equal(csv.status, 200);
   assert.match(csv.text, /Заказ;Дата/);
+});
+
+const PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+let uploadedId;
+
+test("борты: публичный плейлист и закрытое админ-API", async () => {
+  const pub = await call("GET", "/api/boards", null, { cookie: false });
+  assert.equal(pub.status, 200);
+  assert.ok(pub.json.slides.length >= 2);
+  assert.ok(pub.json.nextMatch && pub.json.nextMatch.startsAt);
+  assert.equal((await call("GET", "/api/admin/boards", null, { cookie: false })).status, 401);
+  assert.equal((await call("PUT", "/api/admin/boards", { slides: [] }, { cookie: false })).status, 401);
+  assert.equal((await call("POST", "/api/admin/media", { data: PNG_1X1 }, { cookie: false })).status, 401);
+});
+
+test("загрузка картинок: только настоящие PNG/JPG/WebP", async () => {
+  assert.equal((await call("POST", "/api/admin/media", { data: Buffer.from("<svg onload=alert(1)>".repeat(10)).toString("base64") })).status, 400);
+  assert.equal((await call("POST", "/api/admin/media", { data: "это не base64, а просто длинная строка без смысла, которую нельзя принять" })).status, 400);
+  assert.equal((await call("POST", "/api/admin/media", {})).status, 400);
+  const ok = await call("POST", "/api/admin/media", { data: PNG_1X1 });
+  assert.equal(ok.status, 201);
+  assert.match(ok.json.id, /^[a-f0-9]{16}\.png$/);
+  uploadedId = ok.json.id;
+  const img = await call("GET", `/media/${uploadedId}`, null, { cookie: false });
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get("content-type"), "image/png");
+  assert.match(img.headers.get("content-security-policy"), /sandbox/);
+  for (const bad of ["../server.js", "..%2Fserver.js", "abc.png", "0000000000000000.svg"]) {
+    assert.equal((await call("GET", `/media/${bad}`, null, { cookie: false })).status, 404, bad);
+  }
+});
+
+test("плейлист бортов: проверка, сохранение, выключенные слайды не публикуются", async () => {
+  assert.equal((await call("PUT", "/api/admin/boards", { slides: [{ kind: "hack", duration: 5 }] })).status, 400);
+  assert.equal((await call("PUT", "/api/admin/boards", { slides: [{ kind: "text", text: "x", duration: 1 }] })).status, 400);
+  assert.equal((await call("PUT", "/api/admin/boards", { slides: [{ kind: "text", text: "", duration: 5 }] })).status, 400);
+  assert.equal((await call("PUT", "/api/admin/boards", { slides: [{ kind: "image", imageId: "0123456789abcdef.png", duration: 5 }] })).status, 400);
+  const slides = [
+    { kind: "text", group: "club", name: "Привет", text: "ПРИВЕТ, СЕМЕЙ", duration: 6, enabled: true },
+    { kind: "image", group: "sponsor", name: "Спонсор", imageId: uploadedId, fit: "contain", duration: 8, enabled: true },
+    { kind: "match", lang: "kk", duration: 5, enabled: false },
+  ];
+  const put = await call("PUT", "/api/admin/boards", { slides });
+  assert.equal(put.status, 200);
+  assert.equal(put.json.slides.length, 3);
+  assert.equal(put.json.slides[1].imageUrl, `/media/${uploadedId}`);
+  const pub = (await call("GET", "/api/boards", null, { cookie: false })).json;
+  assert.equal(pub.slides.length, 2, "выключенный слайд не отдаётся");
+  assert.equal(pub.slides[0].text, "ПРИВЕТ, СЕМЕЙ");
+  assert.equal((await call("PUT", "/api/admin/boards", { slides: new Array(41).fill({ kind: "text", text: "x", duration: 5 }) })).status, 400);
+});
+
+test("картинка куба и логотип соперника у матча", async () => {
+  assert.equal((await call("PUT", `/api/admin/matches/${matchId}`, { cubeImage: "0123456789abcdef.png" })).status, 400);
+  assert.equal((await call("PUT", `/api/admin/matches/${matchId}`, { awayLogo: "../../etc/passwd" })).status, 400);
+  const ok = await call("PUT", `/api/admin/matches/${matchId}`, { cubeImage: uploadedId, awayLogo: uploadedId, cubeInfo: false });
+  assert.equal(ok.status, 200);
+  const st = (await call("GET", `/api/matches/${matchId}/state`, null, { cookie: false })).json;
+  assert.equal(st.match.cubeImage, `/media/${uploadedId}`);
+  assert.equal(st.match.cubeInfo, false);
+  const nm = (await call("GET", "/api/boards", null, { cookie: false })).json.nextMatch;
+  assert.equal(nm.awayLogo, `/media/${uploadedId}`);
+  assert.equal((await call("PUT", `/api/admin/matches/${matchId}`, { cubeImage: null })).status, 200);
 });
 
 test("статика: админка отдаётся, серверные файлы — нет", async () => {

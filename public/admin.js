@@ -43,6 +43,8 @@
     has_orders: "На этот матч есть заказы: удалить нельзя, закройте продажу.",
     storage_unavailable: "Хранилище временно недоступно, повторите.",
     validation: "Проверьте поля.",
+    bad_image_type: "Подходят только PNG, JPG и WebP.", too_big: "Файл слишком большой: уменьшите картинку.",
+    bad_image: "Не удалось прочитать картинку.", too_many_images: "Загружено слишком много картинок.",
   })[e.message] || "Ошибка: " + e.message);
 
   // ---------- вход ----------
@@ -75,12 +77,14 @@
     return {
       title: m.title, home: m.home, away: m.away, venue: m.venue, startsAt: m.startsAt, status: m.status,
       demoFill: m.demoFill, maxSeatsPerOrder: m.maxSeatsPerOrder, closed: new Set(m.closedSectors),
+      awayLogo: m.awayLogo || null, cubeImage: m.cubeImage || null, cubeInfo: m.cubeInfo !== false,
       tiers: m.tiers.map(t => ({ ...t })), sectorPrices: { ...m.sectorPrices },
     };
   }
   const payload = () => ({
     title: draft.title, home: draft.home, away: draft.away, venue: draft.venue, startsAt: draft.startsAt, status: draft.status,
     demoFill: draft.demoFill, maxSeatsPerOrder: draft.maxSeatsPerOrder, closedSectors: [...draft.closed],
+    awayLogo: draft.awayLogo, cubeImage: draft.cubeImage, cubeInfo: draft.cubeInfo,
     tiers: draft.tiers, sectorPrices: draft.sectorPrices,
   });
   function markDirty() {
@@ -173,7 +177,7 @@
   function field(label, input, hint) { return h("label", { class: "f" }, h("span", {}, label), input, hint ? h("div", { class: "hint" }, hint) : null); }
   function bound(el, apply) { el.addEventListener("input", () => { apply(el.value); markDirty(); }); return el; }
   function mainTab() {
-    return h("div", { class: "card" }, h("h3", {}, "Матч"), h("div", { class: "grid2" },
+    const info = h("div", { class: "card" }, h("h3", {}, "Матч"), h("div", { class: "grid2" },
       field("Название", bound(h("input", { type: "text", maxlength: 120, value: draft.title }), v => (draft.title = v))),
       field("Дата и время (Астана/Алматы, UTC+5)", bound(h("input", { type: "datetime-local", value: toInput(draft.startsAt) }), v => { if (v) draft.startsAt = fromInput(v); })),
       field("Хозяева", bound(h("input", { type: "text", maxlength: 60, value: draft.home }), v => (draft.home = v))),
@@ -186,6 +190,7 @@
       field("Максимум мест в одном заказе", bound(h("input", { type: "number", min: 1, max: 20, value: draft.maxSeatsPerOrder }), v => (draft.maxSeatsPerOrder = Number(v)))),
       field("Демо-заполнение, %", bound(h("input", { type: "number", min: 0, max: 80, step: 5, value: Math.round(draft.demoFill * 100) }), v => (draft.demoFill = Number(v) / 100)),
         "Условно «проданные» места для показа трибун с публикой. Они реально недоступны для покупки. Для боевых продаж поставьте 0.")));
+    return h("div", {}, info, designCard());
   }
 
   // ---------- вкладка «Секторы и цены» ----------
@@ -432,7 +437,185 @@
     return box;
   }
 
-  window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+  // ---------- загрузка картинок ----------
+  const blobToB64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(blob); });
+  async function uploadImage(file, maxW, maxH) {
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error("bad_image_type");
+    const bmp = await createImageBitmap(file);
+    let scale = Math.min(1, maxW / bmp.width, maxH / bmp.height);
+    const png = file.type !== "image/jpeg";
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(bmp.width * scale)); c.height = Math.max(1, Math.round(bmp.height * scale));
+      c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+      const blob = await new Promise(r => c.toBlob(r, png ? "image/png" : "image/jpeg", 0.9));
+      if (blob && blob.size <= 1.4e6) return api("/api/admin/media", { method: "POST", body: JSON.stringify({ data: await blobToB64(blob) }) });
+      scale *= 0.75;
+    }
+    throw new Error("too_big");
+  }
+  function pickFile(cb) {
+    const input = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp", style: "display:none" });
+    input.addEventListener("change", () => { if (input.files[0]) cb(input.files[0]); input.remove(); });
+    document.body.append(input); input.click();
+  }
+
+  // картинка матча (логотип соперника, картинка куба)
+  function imagePicker(label, hint, key, opts) {
+    const box = h("div", { class: "picker" });
+    const render = () => {
+      box.replaceChildren();
+      const id = draft[key], cls = "thumb" + (opts.wide ? " wide" : "");
+      box.append(id ? h("img", { src: "/media/" + id, class: cls, alt: "" }) : h("div", { class: cls }, "нет"),
+        h("div", {},
+          h("button", { class: "btn sm", onclick: () => pickFile(async f => {
+            try { const up = await uploadImage(f, opts.maxW, opts.maxH); draft[key] = up.id; markDirty(); render(); } catch (e) { toast(errText(e), true); }
+          }) }, id ? "Заменить" : "Загрузить"),
+          id ? h("button", { class: "btn sm danger", style: "margin-left:8px", onclick: () => { draft[key] = null; markDirty(); render(); } }, "Убрать") : null));
+    };
+    render();
+    return h("div", { class: "f2" }, h("span", {}, label), box, hint ? h("div", { class: "hint" }, hint) : null);
+  }
+  function designCard() {
+    const info = h("input", { type: "checkbox", checked: draft.cubeInfo });
+    info.addEventListener("change", () => { draft.cubeInfo = info.checked; markDirty(); });
+    return h("div", { class: "card" }, h("h3", {}, "Оформление матча"), h("div", { class: "grid2" },
+      imagePicker("Логотип соперника (для бортов «следующий матч»)", "PNG с прозрачным фоном, квадратный.", "awayLogo", { maxW: 512, maxH: 512 }),
+      h("div", {}, imagePicker("Картинка для куба-табло", "Формат 2400×832 (около 2,9:1). Логотипы по краям, середина свободна. Без картинки куб показывает стандартное оформление.", "cubeImage", { maxW: 2400, maxH: 832, wide: true }),
+        h("label", { class: "checkline" }, info, "Показывать время и дату матча в центре куба"))));
+  }
+
+  // ---------- борты и спонсоры ----------
+  let view = "matches", boardsData = null, boardsDraft = [], boardsDirty = false, previewPlayer = null, previewRaf = 0, boardsSaveBtn = null, boardsMsg = null, keySeq = 0;
+  const KIND_LABEL = s => s.kind === "match" ? `Следующий матч · ${s.lang === "kk" ? "қаз" : "рус"}` : s.kind === "text" ? "Текст" : s.group === "sponsor" ? "Спонсор" : "Баннер";
+
+  function setView(v) {
+    if (v === view) return;
+    if (view === "matches" && dirty && !confirm("Несохранённые изменения матча будут потеряны. Продолжить?")) return;
+    if (view === "boards" && boardsDirty && !confirm("Несохранённые изменения бортов будут потеряны. Продолжить?")) return;
+    view = v;
+    $("#navMatches").classList.toggle("active", v === "matches"); $("#navBoards").classList.toggle("active", v === "boards");
+    $(".layout").classList.toggle("hidden", v !== "matches"); $("#boardsView").classList.toggle("hidden", v !== "boards");
+    cancelAnimationFrame(previewRaf);
+    if (v === "boards") loadBoards().catch(e => { if (e.message !== "unauthorized") toast(errText(e), true); });
+    else if (dirty) { /* остаёмся на текущем черновике матча */ }
+  }
+  $("#navMatches").addEventListener("click", () => setView("matches"));
+  $("#navBoards").addEventListener("click", () => setView("boards"));
+
+  async function loadBoards() {
+    boardsData = await api("/api/admin/boards");
+    boardsDraft = boardsData.slides.map(s => ({ ...s, _k: ++keySeq })); boardsDirty = false;
+    renderBoards();
+  }
+  function markBoardsDirty() {
+    boardsDirty = true;
+    if (boardsMsg) { boardsMsg.textContent = "Есть несохранённые изменения"; boardsMsg.classList.add("dirty"); }
+    if (boardsSaveBtn) boardsSaveBtn.disabled = false;
+  }
+  const blankSlide = extra => ({ _k: ++keySeq, group: "club", enabled: true, duration: 5, name: "", ...extra });
+  function addSlide(s) { boardsDraft.push(s); markBoardsDirty(); renderBoards(); }
+  function addImageSlide(group) {
+    pickFile(async f => {
+      try {
+        const up = await uploadImage(f, 1600, 400);
+        addSlide(blankSlide({ kind: "image", group, imageId: up.id, imageUrl: up.url, fit: "contain", name: f.name.replace(/\.[^.]+$/, "").slice(0, 60) }));
+      } catch (e) { toast(errText(e), true); }
+    });
+  }
+
+  function renderBoards() {
+    const root = $("#boardsView"); root.replaceChildren();
+    cancelAnimationFrame(previewRaf);
+    const canvas = h("canvas", { class: "pv", width: Boards.W, height: Boards.H });
+    previewPlayer = new Boards.BoardPlayer(canvas);
+    const rowRedraws = [];
+    const redrawRows = () => rowRedraws.forEach(f => f());
+    previewPlayer.setData({ slides: boardsDraft, nextMatch: boardsData.nextMatch, clubLogo: boardsData.clubLogo }).then(redrawRows);
+    const edited = () => { markBoardsDirty(); previewPlayer.setSlides(boardsDraft).then(redrawRows); };
+    const caption = h("div", { class: "hint", style: "margin-top:8px" }, "");
+
+    const list = h("div");
+    boardsDraft.forEach((s, i) => {
+      const cv = h("canvas", { class: "rowpv", width: 480, height: 36 });
+      rowRedraws.push(() => Boards.drawSlide(cv.getContext("2d"), s, previewPlayer.env, 0, 0, 480, 36));
+      const nameIn = h("input", { type: "text", maxlength: 60, placeholder: "Название (видно только в админке)", value: s.name || "" });
+      nameIn.addEventListener("input", () => { s.name = nameIn.value; markBoardsDirty(); });
+      const line1 = [h("span", { class: "badge" + (s.group === "sponsor" && s.kind === "image" ? " sponsor" : "") }, KIND_LABEL(s)), nameIn];
+      const line2 = [];
+      if (s.kind === "text") {
+        const t = h("input", { type: "text", maxlength: 120, placeholder: "Текст на борту", value: s.text || "" });
+        t.addEventListener("input", () => { s.text = t.value; edited(); });
+        line2.push(t);
+      }
+      if (s.kind === "match") {
+        const sel = h("select", {}, h("option", { value: "ru" }, "Русский"), h("option", { value: "kk" }, "Қазақша")); sel.value = s.lang || "ru";
+        sel.addEventListener("change", () => { s.lang = sel.value; edited(); });
+        line2.push(h("span", { class: "hint" }, "Язык:"), sel);
+      }
+      if (s.kind === "image") {
+        const grp = h("select", {}, h("option", { value: "sponsor" }, "Спонсор"), h("option", { value: "promo" }, "Баннер")); grp.value = s.group === "sponsor" ? "sponsor" : "promo";
+        grp.addEventListener("change", () => { s.group = grp.value; markBoardsDirty(); renderBoards(); });
+        const fit = h("select", {}, h("option", { value: "contain" }, "Вписать по центру"), h("option", { value: "cover" }, "Заполнить весь борт")); fit.value = s.fit || "contain";
+        fit.addEventListener("change", () => { s.fit = fit.value; edited(); });
+        line2.push(grp, fit, h("button", { class: "btn sm", onclick: () => pickFile(async f => {
+          try { const up = await uploadImage(f, 1600, 400); s.imageId = up.id; s.imageUrl = up.url; markBoardsDirty(); await previewPlayer.setSlides(boardsDraft); renderBoards(); } catch (e) { toast(errText(e), true); }
+        }) }, "Заменить картинку"));
+      }
+      const dur = h("input", { type: "number", min: 2, max: 60, value: s.duration });
+      dur.addEventListener("input", () => { s.duration = Math.round(Number(dur.value)); markBoardsDirty(); });
+      const en = h("input", { type: "checkbox", checked: s.enabled !== false });
+      en.addEventListener("change", () => { s.enabled = en.checked; row.classList.toggle("off", !en.checked); edited(); });
+      const move = d => { const j = i + d; if (j < 0 || j >= boardsDraft.length) return; [boardsDraft[i], boardsDraft[j]] = [boardsDraft[j], boardsDraft[i]]; markBoardsDirty(); renderBoards(); };
+      const row = h("div", { class: "slide" + (s.enabled === false ? " off" : "") },
+        h("div", { class: "updown" }, h("button", { class: "btn sm", disabled: i === 0, onclick: () => move(-1), title: "Выше" }, "▲"), h("button", { class: "btn sm", disabled: i === boardsDraft.length - 1, onclick: () => move(1), title: "Ниже" }, "▼")),
+        cv,
+        h("div", { class: "ctl" }, h("div", { class: "line" }, ...line1), line2.length ? h("div", { class: "line" }, ...line2) : null,
+          h("div", { class: "line" }, h("span", { class: "hint" }, "Показывать, сек:"), dur, h("label", { class: "checkline", style: "margin:0 0 0 12px" }, en, "Включён"))),
+        h("button", { class: "btn sm danger", onclick: () => { if (confirm("Удалить слайд?")) { boardsDraft.splice(i, 1); markBoardsDirty(); renderBoards(); } } }, "Удалить"));
+      list.append(row);
+    });
+    if (!boardsDraft.length) list.append(h("p", { class: "hint" }, "Слайдов нет. Добавьте первый кнопками выше."));
+
+    boardsMsg = h("span", { class: "msg" + (boardsDirty ? " dirty" : "") }, boardsDirty ? "Есть несохранённые изменения" : "Все изменения сохранены");
+    boardsSaveBtn = h("button", { class: "btn primary", disabled: !boardsDirty, onclick: saveBoards }, "Сохранить");
+    root.append(h("div", { class: "bview" },
+      h("h2", {}, "Рекламные борты и спонсоры"),
+      h("p", { class: "hint" }, "Ленты вокруг площадки показывают эти слайды по кругу. Порядок, длительность и список меняются здесь; картинки спонсоров загружаются файлом."),
+      h("div", { class: "card" }, h("h3", {}, "Предпросмотр"), canvas, caption,
+        boardsData.nextMatch ? null : h("div", { class: "hint" }, "Нет ближайшего матча «в продаже»: слайды «Следующий матч» покажут общий текст.")),
+      h("div", { class: "tools" },
+        h("button", { class: "btn sm", onclick: () => addSlide(blankSlide({ kind: "text", name: "Текст", text: "ВАШ ТЕКСТ" })) }, "+ Текст"),
+        h("button", { class: "btn sm", onclick: () => addSlide(blankSlide({ kind: "match", name: "Следующий матч (рус)", lang: "ru" })) }, "+ Следующий матч (рус)"),
+        h("button", { class: "btn sm", onclick: () => addSlide(blankSlide({ kind: "match", name: "Следующий матч (қаз)", lang: "kk" })) }, "+ Следующий матч (қаз)"),
+        h("button", { class: "btn sm", onclick: () => addImageSlide("sponsor") }, "+ Спонсор (картинка)"),
+        h("button", { class: "btn sm", onclick: () => addImageSlide("promo") }, "+ Баннер (картинка)")),
+      list,
+      h("div", { class: "savebar", style: "margin: 20px -24px -90px" }, boardsMsg, boardsSaveBtn)));
+
+    let lastCaption = "";
+    const loop = now => {
+      if (view !== "boards") return;
+      previewPlayer.tick(now);
+      const c = previewPlayer.current();
+      const text = c ? `Сейчас: «${c.name || KIND_LABEL(c)}» · слайд ${previewPlayer.index + 1} из ${previewPlayer.slides.length}` : "Нет включённых слайдов";
+      if (text !== lastCaption) { caption.textContent = text; lastCaption = text; }
+      previewRaf = requestAnimationFrame(loop);
+    };
+    previewRaf = requestAnimationFrame(loop);
+  }
+
+  async function saveBoards() {
+    boardsSaveBtn.disabled = true;
+    try {
+      const slides = boardsDraft.map(({ _k, imageUrl, ...rest }) => rest);
+      boardsData = await api("/api/admin/boards", { method: "PUT", body: JSON.stringify({ slides }) });
+      boardsDraft = boardsData.slides.map(s => ({ ...s, _k: ++keySeq })); boardsDirty = false;
+      renderBoards(); toast("Сохранено. Борты на сайте обновятся в течение минуты");
+    } catch (e) { boardsSaveBtn.disabled = false; toast(errText(e), true); }
+  }
+
+  window.addEventListener("beforeunload", e => { if (dirty || boardsDirty) { e.preventDefault(); e.returnValue = ""; } });
 
   (async () => {
     try { await api("/api/admin/me"); await showApp(); } catch (_) { showLogin(); }

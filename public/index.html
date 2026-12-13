@@ -9,7 +9,7 @@
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; }
-  body { font-family: "Segoe UI", system-ui, Arial, sans-serif; color: #fff; background: #0b0410; }
+  body { font-family: "Segoe UI", system-ui, Arial, sans-serif; color: #fff; background: #080b1c; }
   button { font: inherit; }
   #scene { position: fixed; inset: 0; }
   #scene canvas { display: block; touch-action: none; }
@@ -22,46 +22,47 @@
   .event b { display: block; font-size: 17px; }
   .demo-tag { font-size: 11px; opacity: .6; }
 
-  .btn { border: 1px solid rgba(255,255,255,.35); background: rgba(20,4,16,.65); color: #fff; border-radius: 999px; padding: 8px 16px; cursor: pointer; backdrop-filter: blur(6px); }
-  .btn:hover { background: rgba(255,255,255,.2); }
-  .btn.primary { background: linear-gradient(90deg, #ff2d6f, #ff7a18); border: 0; font-weight: 600; }
+  .btn { border: 1px solid rgba(135,206,230,.45); background: rgba(14,19,46,.7); color: #fff; border-radius: 999px; padding: 8px 16px; cursor: pointer; backdrop-filter: blur(6px); }
+  .btn:hover { background: rgba(135,206,230,.22); }
+  .btn.primary { background: linear-gradient(180deg, #a6dcef, #6cc0e0); color: #14193a; border: 0; font-weight: 700; }
+  .btn.primary:hover { filter: brightness(1.08); }
   .btn:disabled { opacity: .45; cursor: default; }
   .btn.sm { padding: 6px 12px; font-size: 13px; }
   .hidden { display: none !important; }
   select.btn { appearance: auto; max-width: 260px; }
   select.btn option { color: #000; }
-  .banner { position: fixed; top: 84px; left: 50%; transform: translateX(-50%); z-index: 3; background: rgba(160,30,60,.92); border: 1px solid #ffb3c7; border-radius: 999px; padding: 8px 18px; font-size: 14px; }
+  .banner { position: fixed; top: 84px; left: 50%; transform: translateX(-50%); z-index: 3; background: rgba(110,78,16,.95); border: 1px solid #f0c179; border-radius: 999px; padding: 8px 18px; font-size: 14px; }
 
-  .hint { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 2; font-size: 13px; opacity: .8; background: rgba(20,4,16,.6); padding: 6px 14px; border-radius: 999px; pointer-events: none; white-space: nowrap; }
-  .info { position: fixed; top: 88px; left: 24px; z-index: 2; width: 290px; background: rgba(20,4,16,.72); border: 1px solid rgba(255,255,255,.2); border-radius: 14px; padding: 12px 16px; font-size: 14px; backdrop-filter: blur(6px); pointer-events: none; }
+  .hint { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 2; font-size: 13px; opacity: .8; background: rgba(14,19,46,.6); padding: 6px 14px; border-radius: 999px; pointer-events: none; white-space: nowrap; }
+  .info { position: fixed; top: 88px; left: 24px; z-index: 2; width: 290px; background: rgba(14,19,46,.72); border: 1px solid rgba(255,255,255,.2); border-radius: 14px; padding: 12px 16px; font-size: 14px; backdrop-filter: blur(6px); pointer-events: none; }
   .info small { display: block; opacity: .75; margin-top: 4px; font-size: 13px; }
-  .tier-tag { position: fixed; right: 24px; z-index: 2; background: rgba(20,4,16,.75); border: 1px solid #ffd27a; color: #ffd27a; padding: 7px 14px; border-radius: 999px; font-size: 13px; letter-spacing: .6px; white-space: nowrap; pointer-events: none; }
+  .tier-tag { position: fixed; right: 24px; z-index: 2; background: rgba(14,19,46,.75); border: 1px solid #ffd27a; color: #ffd27a; padding: 7px 14px; border-radius: 999px; font-size: 13px; letter-spacing: .6px; white-space: nowrap; pointer-events: none; }
   #tagLower { top: 96px; }
   #tagUpper { top: 136px; }
 
   .crumbs { position: fixed; top: 84px; left: 24px; z-index: 3; display: flex; align-items: center; gap: 10px; }
-  .crumbs .title { background: rgba(20,4,16,.72); border: 1px solid rgba(255,255,255,.2); border-radius: 999px; padding: 7px 14px; font-size: 14px; }
+  .crumbs .title { background: rgba(14,19,46,.72); border: 1px solid rgba(255,255,255,.2); border-radius: 999px; padding: 7px 14px; font-size: 14px; }
   #schemeBtn { position: fixed; top: 96px; right: 24px; z-index: 3; }
 
-  .tooltip { position: fixed; z-index: 4; pointer-events: none; background: rgba(20,4,16,.92); border: 1px solid #ffd27a; border-radius: 10px; padding: 7px 11px; font-size: 13px; white-space: nowrap; }
+  .tooltip { position: fixed; z-index: 4; pointer-events: none; background: rgba(14,19,46,.92); border: 1px solid #ffd27a; border-radius: 10px; padding: 7px 11px; font-size: 13px; white-space: nowrap; }
 
-  .cartbar { position: fixed; left: 24px; bottom: 16px; z-index: 3; display: flex; align-items: center; gap: 12px; background: rgba(20,4,16,.78); border: 1px solid rgba(255,255,255,.2); border-radius: 999px; padding: 8px 8px 8px 18px; backdrop-filter: blur(6px); }
+  .cartbar { position: fixed; left: 24px; bottom: 16px; z-index: 3; display: flex; align-items: center; gap: 12px; background: rgba(14,19,46,.78); border: 1px solid rgba(255,255,255,.2); border-radius: 999px; padding: 8px 8px 8px 18px; backdrop-filter: blur(6px); }
   .cartbar .sum { font-size: 14px; }
   .cartbar .sum b { font-size: 16px; margin-left: 8px; }
-  .drawer { position: fixed; left: 24px; bottom: 72px; z-index: 3; width: 340px; max-height: 45vh; overflow: auto; background: rgba(20,4,16,.94); border: 1px solid rgba(255,255,255,.2); border-radius: 14px; padding: 10px 14px; }
+  .drawer { position: fixed; left: 24px; bottom: 72px; z-index: 3; width: 340px; max-height: 45vh; overflow: auto; background: rgba(14,19,46,.94); border: 1px solid rgba(255,255,255,.2); border-radius: 14px; padding: 10px 14px; }
   .drawer ul { list-style: none; margin: 0; padding: 0; }
   .drawer li { display: grid; grid-template-columns: 1fr auto 22px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,.1); font-size: 13px; }
-  .drawer li button { border: 0; background: transparent; color: #ffb3c7; cursor: pointer; font-size: 16px; }
+  .drawer li button { border: 0; background: transparent; color: #f0c179; cursor: pointer; font-size: 16px; }
   .drawer .empty { opacity: .7; font-size: 13px; padding: 6px 0; }
 
-  .seatcard { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 14px; background: rgba(20,4,16,.86); border: 1px solid rgba(255,255,255,.25); border-radius: 18px; padding: 12px 16px; backdrop-filter: blur(8px); max-width: calc(100vw - 32px); flex-wrap: wrap; justify-content: center; }
+  .seatcard { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 14px; background: rgba(14,19,46,.86); border: 1px solid rgba(255,255,255,.25); border-radius: 18px; padding: 12px 16px; backdrop-filter: blur(8px); max-width: calc(100vw - 32px); flex-wrap: wrap; justify-content: center; }
   .seatcard .sc-title { font-size: 16px; font-weight: 600; }
   .seatcard .sc-sub { font-size: 13px; opacity: .8; margin-top: 2px; }
   .seatcard .nav { display: grid; grid-template-columns: repeat(4, 34px); gap: 6px; }
   .seatcard .nav button { height: 34px; border-radius: 10px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.08); color: #fff; cursor: pointer; }
   .seatcard .nav button:hover { background: rgba(255,255,255,.22); }
 
-  .seatpanel { position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 100%); z-index: 4; background: rgba(18,4,14,.95); border-left: 1px solid rgba(255,255,255,.15); padding: 18px 18px 20px; transform: translateX(105%); transition: transform .4s ease; display: flex; flex-direction: column; }
+  .seatpanel { position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 100%); z-index: 4; background: rgba(11,16,40,.96); border-left: 1px solid rgba(255,255,255,.15); padding: 18px 18px 20px; transform: translateX(105%); transition: transform .4s ease; display: flex; flex-direction: column; }
   .seatpanel.show { transform: translateX(0); }
   .seatpanel .head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
   .seatpanel h2 { font-size: 17px; margin: 0; font-weight: 600; }
@@ -85,15 +86,15 @@
   .seat.blocked text, .seat.closed text { fill: #ffffff99; }
   .rowlbl { font-size: 60px; fill: #f7c6d4; text-anchor: end; }
 
-  .modal { position: fixed; inset: 0; background: rgba(10,0,8,.7); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 6; }
-  .modal .box { background: #2a0a1c; border: 1px solid rgba(255,255,255,.2); border-radius: 16px; padding: 22px; width: min(440px, 100%); max-height: 90vh; overflow: auto; }
+  .modal { position: fixed; inset: 0; background: rgba(6,9,26,.72); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 6; }
+  .modal .box { background: #131a3f; border: 1px solid rgba(255,255,255,.2); border-radius: 16px; padding: 22px; width: min(440px, 100%); max-height: 90vh; overflow: auto; }
   .modal h2 { margin: 0 0 12px; font-size: 19px; }
   .modal label { display: block; font-size: 13px; margin: 10px 0 4px; opacity: .85; }
   .modal input { width: 100%; padding: 9px 12px; border: 1px solid rgba(255,255,255,.25); border-radius: 8px; font: inherit; background: rgba(255,255,255,.08); color: #fff; }
   .modal .summary { font-size: 13px; background: rgba(255,255,255,.06); border-radius: 10px; padding: 10px 12px; margin-top: 12px; line-height: 1.6; }
   .modal .actions { display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; }
-  .modal .err { color: #ffb3c7; font-size: 12px; min-height: 16px; margin-top: 6px; }
-  .toast { position: fixed; left: 50%; top: 84px; transform: translateX(-50%); z-index: 7; background: #1a0717; border: 1px solid #ffd27a; color: #fff; padding: 10px 16px; border-radius: 999px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .modal .err { color: #ff9a9a; font-size: 12px; min-height: 16px; margin-top: 6px; }
+  .toast { position: fixed; left: 50%; top: 84px; transform: translateX(-50%); z-index: 7; background: #10163a; border: 1px solid #ffd27a; color: #fff; padding: 10px 16px; border-radius: 999px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
   .toast.show { opacity: 1; }
   @media (max-width: 760px) { .event { display: none; } .info { width: auto; right: 24px; } .tier-tag { display: none; } }
 </style>
@@ -179,10 +180,11 @@
 <script src="vendor/UnrealBloomPass.js"></script>
 <script src="seats-data.js"></script>
 <script src="layout-data.js"></script>
+<script src="boards.js"></script>
 <script type="module">
 const showFatal = msg => {
   const d = document.createElement("div");
-  d.style.cssText = "position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:#0b0410;color:#fff;font:18px Segoe UI,Arial;text-align:center;padding:24px";
+  d.style.cssText = "position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:#080b1c;color:#fff;font:18px Segoe UI,Arial;text-align:center;padding:24px";
   d.textContent = msg;
   document.body.appendChild(d);
 };
@@ -204,8 +206,13 @@ function applyState(d) {
   STATE = { tiers: d.tiers, sectorPrices: d.sectorPrices || {}, closed: new Set(d.closedSectors), sold: new Set(d.sold), max: d.maxSeatsPerOrder };
 }
 applyState(await api(`/api/matches/${firstMatch.id}/state`));
+let BOARDS = { slides: [], nextMatch: null, clubLogo: "/logo.png" };
+try { BOARDS = await api("/api/boards"); } catch (_) { /* борты покажут заставку */ }
+let cubeUrl = MATCH.cubeImage || null;
+let cubeImg = await Boards.loadImage(cubeUrl);
 const fmtDate = iso => new Date(iso).toLocaleString("ru-RU", { timeZone: "Asia/Almaty", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 const fmtTime = iso => new Date(iso).toLocaleTimeString("ru-RU", { timeZone: "Asia/Almaty", hour: "2-digit", minute: "2-digit" });
+const fmtDay = iso => new Date(iso).toLocaleDateString("ru-RU", { timeZone: "Asia/Almaty", day: "numeric", month: "long" });
 const CONFIG = {
   currency: "₸",
   brand: "FC Semey Tickets",
@@ -287,8 +294,8 @@ const OCT_OUT = { hx: 29.0 * Q, hz: 20.4 * Q, c: 7.2 * Q };    // передня
 
 // ================= сцена =================
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0b0410);
-scene.fog = new THREE.FogExp2(0x0b0410, 0.005);
+scene.background = new THREE.Color(0x080b1c);
+scene.fog = new THREE.FogExp2(0x080b1c, 0.005);
 
 const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.1, 700);
 camera.rotation.order = "YXZ";
@@ -322,7 +329,7 @@ const key = new THREE.DirectionalLight(0xffffff, 0.45);
 key.position.set(30, 60, 40);
 scene.add(key);
 const washA = new THREE.PointLight(0x33c5ff, 1.1, 80, 1.6); washA.position.set(-24, 12, 0); scene.add(washA);
-const washB = new THREE.PointLight(0xff3d9a, 1.1, 80, 1.6); washB.position.set(24, 12, 0); scene.add(washB);
+const washB = new THREE.PointLight(0xf0c179, 1.1, 80, 1.6); washB.position.set(24, 12, 0); scene.add(washB);
 const spots = [];
 for (let i = 0; i < 4; i++) {
   const sp = new THREE.SpotLight(0xffffff, 0.8, 90, 0.9, 0.6, 1.4);
@@ -440,36 +447,56 @@ function stampCourtLogo() {
 }
 logoImg.onload = () => { drawScoreboard(); stampCourtLogo(); };
 logoImg.src = "logo.png";
+const SB_W = 1440, SB_H = 500;   // грань куба 2,9:1, как макет «Scoreboard 2400×832»
 const sbCanvas = document.createElement("canvas");
-sbCanvas.width = 1024; sbCanvas.height = 512;
+sbCanvas.width = SB_W; sbCanvas.height = SB_H;
 const sbTex = new THREE.CanvasTexture(sbCanvas);
 sbTex.anisotropy = 4;
+function drawCubeInfo(x) {
+  const cx = SB_W * 0.49;
+  x.save();
+  x.textAlign = "center"; x.textBaseline = "alphabetic"; x.fillStyle = "#fff";
+  x.shadowColor = "rgba(10,40,110,.6)"; x.shadowBlur = 14;
+  Boards.setFont(x, 168); x.fillText(fmtTime(MATCH.startsAt), cx, 275);
+  Boards.setFont(x, 54); x.fillText(fmtDay(MATCH.startsAt).toUpperCase(), cx, 355);
+  x.restore();
+}
+function drawDefaultScoreboard(x) {
+  const g = x.createLinearGradient(0, 0, 0, SB_H);
+  g.addColorStop(0, "#0d1a4a"); g.addColorStop(1, "#1a3a8a");
+  x.fillStyle = g; x.fillRect(0, 0, SB_W, SB_H);
+  x.fillStyle = "#6cc3e8"; x.fillRect(0, 0, SB_W, 14); x.fillRect(0, SB_H - 14, SB_W, 14);
+  x.textAlign = "center"; x.textBaseline = "alphabetic"; x.fillStyle = "#fff";
+  const title = MATCH.title.toUpperCase();
+  let f = 64;
+  do { Boards.setFont(x, f); f -= 2; } while (x.measureText(title).width > SB_W - 120 && f > 24);
+  x.fillText(title, SB_W / 2, 100);
+  Boards.setFont(x, 180); x.fillStyle = "#f0c179"; x.fillText(fmtTime(MATCH.startsAt), SB_W / 2, 300);
+  Boards.setFont(x, 50); x.fillStyle = "#cfe3ff"; x.fillText(fmtDay(MATCH.startsAt).toUpperCase(), SB_W / 2, 375);
+  Boards.setFont(x, 46); x.fillStyle = "#fff";
+  x.fillText(MATCH.home.toUpperCase().slice(0, 16), 300, 455); x.fillText(MATCH.away.toUpperCase().slice(0, 16), SB_W - 300, 455);
+  if (logoImg.complete && logoImg.naturalWidth) x.drawImage(logoImg, 220, 150, 160, 160);
+}
 function drawScoreboard() {
   const x = sbCanvas.getContext("2d");
-  const g = x.createLinearGradient(0, 0, 0, 512);
-  g.addColorStop(0, "#0d1a4a"); g.addColorStop(1, "#1a3a8a");
-  x.fillStyle = g; x.fillRect(0, 0, 1024, 512);
-  x.fillStyle = "#3b82ff"; x.fillRect(0, 0, 1024, 16); x.fillRect(0, 496, 1024, 16);
-  x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = "#fff";
-  let f = 54;
-  do { x.font = `bold ${f}px Segoe UI, Arial`; f -= 2; } while (x.measureText(MATCH.title.toUpperCase()).width > 960 && f > 20);
-  x.fillText(MATCH.title.toUpperCase(), 512, 90);
-  x.font = "bold 170px Segoe UI, Arial"; x.fillStyle = "#ffd27a"; x.fillText(fmtTime(MATCH.startsAt), 512, 265);
-  x.font = "bold 46px Segoe UI, Arial"; x.fillStyle = "#fff";
-  x.fillText(MATCH.home.toUpperCase().slice(0, 14), 230, 440); x.fillText(MATCH.away.toUpperCase().slice(0, 14), 794, 440);
-  x.font = "34px Segoe UI, Arial"; x.fillStyle = "#cfd8ff"; x.fillText(fmtDate(MATCH.startsAt), 512, 360);
-  if (logoImg.complete && logoImg.naturalWidth) x.drawImage(logoImg, 150, 222, 160, 160);
+  x.clearRect(0, 0, SB_W, SB_H);
+  if (cubeImg) {
+    const s = Math.max(SB_W / cubeImg.width, SB_H / cubeImg.height);
+    x.drawImage(cubeImg, (SB_W - cubeImg.width * s) / 2, (SB_H - cubeImg.height * s) / 2, cubeImg.width * s, cubeImg.height * s);
+    if (MATCH.cubeInfo !== false) drawCubeInfo(x);
+  } else drawDefaultScoreboard(x);
   sbTex.needsUpdate = true;
 }
 drawScoreboard();
+Boards.fontReady.then(drawScoreboard);
 const sbFace = new THREE.MeshBasicMaterial({ map: sbTex, toneMapped: false });
 const sbDark = new THREE.MeshStandardMaterial({ color: 0x20202a, roughness: 0.5, metalness: 0.7 });
-const scoreboard = new THREE.Mesh(new THREE.BoxGeometry(7, 3.5, 7), [sbFace, sbFace, sbDark, sbDark, sbFace, sbFace]);
+const scoreboard = new THREE.Mesh(new THREE.BoxGeometry(8.6, 3.0, 8.6), [sbFace, sbFace, sbDark, sbDark, sbFace, sbFace]);
 scoreboard.position.set(0, 15.5, 0);
 scene.add(scoreboard);
 {
   const pts = [];
-  [[-3.2, -3.2], [3.2, -3.2], [3.2, 3.2], [-3.2, 3.2]].forEach(([x, z]) => { pts.push(new THREE.Vector3(x, 17.2, z), new THREE.Vector3(x * 1.5, 21, z * 1.2)); });
+  [[-4, -4], [4, -4], [4, 4], [-4, 4]].forEach(([x, z]) => { pts.push(new THREE.Vector3(x, 17, z), new THREE.Vector3(x * 1.5, 21, z * 1.2)); });
   scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x8a8fa8 })));
 }
 
@@ -497,7 +524,7 @@ const beams = [];
 {
   const geom = new THREE.CylinderGeometry(2.4, 0.08, 26, 20, 1, true);
   geom.translate(0, 13, 0); geom.rotateX(Math.PI / 2);
-  const cols = [0x3fbaff, 0xff4da6];
+  const cols = [0x3fbaff, 0xf0c179];
   for (let i = 0; i < 20; i++) {
     const a = (i / 20) * Math.PI * 2;
     const pos = new THREE.Vector3(Math.cos(a) * TR.rx, 21.8, Math.sin(a) * TR.rz);
@@ -684,7 +711,7 @@ function paintSeats() {
 
 // LED-ленты по периметру
 function octLoop(hx, hz, c) { return octShape({ hx, hz, c }, 0); }
-function ribbon(loop, y0, y1, tileAspect) {
+function ribbon(loop, y0, y1, tileAspect, texW = 1024) {
   const pos = [], uv = [], idx = [];
   const n = loop.length;
   const lens = loop.map((p, i) => Math.hypot(loop[(i + 1) % n][0] - p[0], loop[(i + 1) % n][1] - p[1]));
@@ -706,7 +733,7 @@ function ribbon(loop, y0, y1, tileAspect) {
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
-  const c = document.createElement("canvas"); c.width = 1024; c.height = Math.round(1024 / tileAspect);
+  const c = document.createElement("canvas"); c.width = texW; c.height = Math.round(texW / tileAspect);
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.repeat.x = Math.max(1, Math.round(total / ((y1 - y0) * tileAspect)));
@@ -715,30 +742,19 @@ function ribbon(loop, y0, y1, tileAspect) {
   scene.add(mesh);
   return { mesh, tex, c };
 }
-function drawLed(r, text, c1, c2) {
-  const ctx = r.c.getContext("2d"), W = r.c.width, H = r.c.height;
-  const g = ctx.createLinearGradient(0, 0, W, 0);
-  g.addColorStop(0, c1); g.addColorStop(1, c2);
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = "rgba(255,255,255,.25)"; ctx.fillRect(0, 0, W, 4); ctx.fillRect(0, H - 4, W, 4);
-  let f = Math.floor(H * 0.55);
-  ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  do { ctx.font = `bold ${f}px Segoe UI, Arial`; f -= 2; } while (ctx.measureText(text).width > W - 60 && f > 10);
-  ctx.fillStyle = "#fff"; ctx.fillText(text, W / 2, H / 2 + 2);
-  r.tex.needsUpdate = true;
-}
-const ledLow = ribbon(octLoop(21.7 * Q, 13.9 * Q, 3.0 * Q), 0.05, 1.05, 16);
-const ledUp = ribbon(octLoop(OCT_OUT.hx - 0.04, OCT_OUT.hz - 0.04, OCT_OUT.c), AISLE_H + 0.08, AISLE_H + FASCIA - 0.08, 14);
+const ledLow = ribbon(octLoop(21.7 * Q, 13.9 * Q, 3.0 * Q), 0.05, 1.05, Boards.W / Boards.H, Boards.W);
+const boardPlayer = new Boards.BoardPlayer(ledLow.c);
+boardPlayer.setData(BOARDS);
 
 // подписи секторов
 const labelSprites = {};
 function drawLabel(sp, name, active) {
   const c = sp.userData.c, x = c.getContext("2d");
   x.clearRect(0, 0, c.width, c.height);
-  x.fillStyle = active ? "rgba(255,45,111,.92)" : "rgba(20,4,16,.78)";
+  x.fillStyle = active ? "rgba(240,193,121,.96)" : "rgba(14,19,46,.8)";
   x.beginPath(); x.moveTo(30, 6); x.arcTo(c.width - 6, 6, c.width - 6, c.height - 6, 30); x.arcTo(c.width - 6, c.height - 6, 6, c.height - 6, 30);
   x.arcTo(6, c.height - 6, 6, 6, 30); x.arcTo(6, 6, c.width - 6, 6, 30); x.fill();
-  x.fillStyle = "#fff"; x.font = "bold 72px Segoe UI, Arial"; x.textAlign = "center"; x.textBaseline = "middle";
+  x.fillStyle = active ? "#14193a" : "#fff"; x.font = "bold 72px Segoe UI, Arial"; x.textAlign = "center"; x.textBaseline = "middle";
   x.fillText(name, c.width / 2, c.height / 2 + 4);
   sp.userData.tex.needsUpdate = true;
 }
@@ -1056,8 +1072,7 @@ function animate(now) {
     const i = b.userData.i;
     b.lookAt(Math.sin(t * 0.55 + i * 0.9) * 12, 0, Math.cos(t * 0.45 + i * 1.3) * 7);
   });
-  ledLow.tex.offset.x = (t * 0.012) % 1;
-  ledUp.tex.offset.x = (-t * 0.012) % 1;
+  if (boardPlayer.tick(now)) ledLow.tex.needsUpdate = true;
   composer.render();
 }
 
@@ -1133,12 +1148,6 @@ function refreshLabels() {
   const lf = fromPrice(true), uf = fromPrice(false);
   $("tagLower").textContent = `НИЖНИЙ ЯРУС · от ${lf ? fmt(lf) : "—"}`;
   $("tagUpper").textContent = `ВЕРХНИЙ ЯРУС · от ${uf ? fmt(uf) : "—"}`;
-  const key = `${lf}|${uf}|${MATCH.title}`;
-  if (refreshLabels.key !== key) {
-    refreshLabels.key = key;
-    drawLed(ledLow, `${MATCH.title.toUpperCase()}  ·  НИЖНИЙ ЯРУС ОТ ${lf ? fmt(lf) : "—"}`, "#1a2a9e", "#3158e0");
-    drawLed(ledUp, `ВЕРХНИЙ ЯРУС ОТ ${uf ? fmt(uf) : "—"}  ·  ${MATCH.title.toUpperCase()}`, "#12206e", "#2a4fc0");
-  }
 }
 function refreshAll() {
   paintSeats();
@@ -1263,16 +1272,25 @@ async function syncState() {
   }
   pruneSelected();
   renderHeader();
+  if (cubeUrl !== (MATCH.cubeImage || null)) { cubeUrl = MATCH.cubeImage || null; cubeImg = await Boards.loadImage(cubeUrl); }
   drawScoreboard();
   refreshAll();
   updateSeatCard();
   if (mode === "overview" && hoverSector) showInfo(hoverSector);
 }
+let boardsKey = JSON.stringify(BOARDS);
+async function syncBoards() {
+  try {
+    const d = await api("/api/boards"), k = JSON.stringify(d);
+    if (k !== boardsKey) { boardsKey = k; boardPlayer.setData(d); }
+  } catch (_) { /* оставляем прежний плейлист */ }
+}
 setInterval(() => { if (!document.hidden) syncState(); }, 15000);
+setInterval(() => { if (!document.hidden) syncBoards(); }, 45000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) syncState(); });
 const LIGHTING = {
   match: { bg: 0x16171c, fog: 0.0022, hemi: 0.6, sky: 0xe6ecf8, ground: 0x7a6f62, key: 0.25, wash: 0, spot: 0.2, shell: 0xa89d88, shellEm: 0x14110c, bloom: 0.2, show: false },
-  show: { bg: 0x0b0410, fog: 0.005, hemi: 0.75, sky: 0x7a86c8, ground: 0x1a0c22, key: 0.35, wash: 1.1, spot: 0.3, shell: 0x150b1f, shellEm: 0x000000, bloom: 0.45, show: true },
+  show: { bg: 0x080b1c, fog: 0.005, hemi: 0.75, sky: 0x7a86c8, ground: 0x0c1230, key: 0.35, wash: 0.45, spot: 0.3, shell: 0x0c1128, shellEm: 0x000000, bloom: 0.45, show: true },
 };
 function setLighting(name) {
   const L = LIGHTING[name];

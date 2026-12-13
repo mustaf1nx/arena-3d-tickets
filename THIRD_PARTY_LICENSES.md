@@ -8,3 +8,5 @@
   LuminosityHighPassShader, BufferGeometryUtils — входят в состав three.js, лицензия MIT.
 
 Лицензионные заголовки внутри файлов сохранены.
+
+- Oswald (public/fonts/Oswald.ttf) — шрифт бортов, лицензия SIL Open Font License 1.1 (https://openfontlicense.org), авторы The Oswald Project Authors.

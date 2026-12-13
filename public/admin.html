@@ -7,7 +7,7 @@
 <title>FC Semey Tickets — админ-панель</title>
 <link rel="icon" type="image/png" href="favicon.png">
 <style>
-  :root { --bg: #0e1220; --panel: #161c2f; --panel2: #1c2440; --line: #2a3556; --ink: #eef1fb; --mute: #98a3c4; --acc: #3b82ff; --ok: #31c48d; --warn: #f5a524; --bad: #ef5b6b; }
+  :root { --bg: #0e1220; --panel: #161c2f; --panel2: #1c2440; --line: #2a3556; --ink: #eef1fb; --mute: #98a3c4; --acc: #6cc3e8; --ok: #31c48d; --warn: #f5a524; --bad: #ef5b6b; }
   * { box-sizing: border-box; }
   html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--ink); font: 14px/1.45 "Segoe UI", system-ui, Arial, sans-serif; }
   button, input, select { font: inherit; color: inherit; }
@@ -16,7 +16,8 @@
   input[type="checkbox"] { width: 18px; height: 18px; padding: 0; accent-color: var(--acc); }
   .btn { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
   .btn:hover { border-color: var(--acc); }
-  .btn.primary { background: var(--acc); border-color: var(--acc); font-weight: 600; }
+  .btn.primary { background: var(--acc); border-color: var(--acc); color: #10173a; font-weight: 700; }
+  .btn.primary:hover { filter: brightness(1.08); }
   .btn.danger { border-color: #6b2a35; color: #ff9aa6; }
   .btn.sm { padding: 4px 10px; font-size: 13px; }
   .btn:disabled { opacity: .45; cursor: default; }
@@ -81,7 +82,7 @@
   #toast.err { border-color: var(--bad); color: #ffb3bb; }
   @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } aside { border-right: 0; border-bottom: 1px solid var(--line); } th { top: 0; } }
   .tools .sp { flex: 1; }
-  .btn.active { background: var(--acc); border-color: var(--acc); }
+  .btn.active { background: var(--acc); border-color: var(--acc); color: #10173a; }
   .hallwrap { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; align-items: start; }
   .hall { width: 100%; height: auto; background: #0f1530; border-radius: 12px; border: 1px solid var(--line); display: block; }
   .hall .sec { cursor: pointer; }
@@ -104,6 +105,28 @@
   .pbtns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
   tbody tr { cursor: default; }
   @media (max-width: 1100px) { .hallwrap { grid-template-columns: 1fr; } .panel { position: static; } }
+  .nav { display: flex; gap: 4px; margin-left: 14px; }
+  .navbtn { background: none; border: 0; color: var(--mute); padding: 8px 14px; cursor: pointer; border-radius: 8px; }
+  .navbtn:hover { color: var(--ink); }
+  .navbtn.active { background: var(--panel2); color: var(--ink); }
+  .bview { padding: 20px 24px 90px; max-width: 1280px; margin: 0 auto; }
+  .bview h2 { margin: 0 0 6px; }
+  .pv { width: 100%; height: auto; aspect-ratio: 40 / 3; display: block; border-radius: 8px; background: #0b2390; }
+  .slide { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
+  .slide.off { opacity: .55; }
+  .slide .rowpv { width: 360px; max-width: 100%; height: auto; aspect-ratio: 40 / 3; border-radius: 6px; flex: none; }
+  .slide .ctl { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 240px; }
+  .slide .ctl .line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .slide input[type="text"], .slide select { width: auto; flex: 1; min-width: 140px; }
+  .slide input[type="number"] { width: 72px; }
+  .badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--mute); }
+  .badge.sponsor { color: #f0c179; border-color: #f0c179; }
+  .updown { display: flex; flex-direction: column; gap: 4px; }
+  .f2 > span { display: block; color: var(--mute); margin-bottom: 4px; font-size: 13px; }
+  .picker { display: flex; align-items: center; gap: 12px; }
+  .thumb { width: 72px; height: 72px; object-fit: contain; background: #0f1530; border: 1px solid var(--line); border-radius: 10px; display: flex; align-items: center; justify-content: center; color: var(--mute); font-size: 12px; }
+  .thumb.wide { width: 216px; height: 75px; object-fit: cover; }
+  .checkline { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--ink); }
 </style>
 </head>
 <body>
@@ -122,6 +145,7 @@
   <header class="bar">
     <img class="bar-logo" src="logo-192.png" alt="">
     <b>FC Semey Tickets · админ-панель</b>
+    <nav class="nav"><button class="navbtn active" id="navMatches">Матчи</button><button class="navbtn" id="navBoards">Борты и спонсоры</button></nav>
     <span class="sp"></span>
     <a href="/" target="_blank" rel="noopener">Открыть сайт ↗</a>
     <button class="btn sm" id="logout">Выйти</button>
@@ -136,9 +160,11 @@
     </aside>
     <main id="main"></main>
   </div>
+  <section id="boardsView" class="hidden"></section>
 </div>
 <div id="toast"></div>
 <script src="hall-map.js" defer></script>
+<script src="boards.js" defer></script>
 <script src="admin.js" defer></script>
 </body>
 </html>
