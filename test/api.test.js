@@ -237,8 +237,36 @@ test("VIP: по умолчанию ложи 2–4 открыты (9, 15, 15 ме
   assert.equal(v["VIP 1"].open, false);
   assert.deepEqual([v["VIP 2"].seats, v["VIP 3"].seats, v["VIP 4"].seats], [9, 15, 15]);
   assert.ok(v["VIP 2"].open && v["VIP 3"].open && v["VIP 4"].open);
+  assert.deepEqual([v["VIP 2"].mode, v["VIP 3"].mode, v["VIP 4"].mode], ["whole", "whole", "seats"]);
+  assert.deepEqual([v["VIP 2"].boxPrice, v["VIP 3"].boxPrice, v["VIP 4"].seatPrice], [300000, 300000, 15000]);
   assert.equal((await orderVip([{ box: "VIP 1", seats: [1] }])).status, 409);
   assert.equal((await orderVip([{ box: "VIP 1", whole: true }])).status, 409);
+  const both = { open: true, mode: "both", seatPrice: 30000, boxPrice: null };
+  const put = await call("PUT", `/api/admin/matches/${matchId}`, { vip: { "VIP 2": { ...both, seats: 9 }, "VIP 3": { ...both, seats: 15 }, "VIP 4": { ...both, seats: 15 } } });
+  assert.equal(put.status, 200);
+});
+
+test("VIP: описания лож (фото, удобства) читаются всеми и правятся только админом", async () => {
+  const pub = await call("GET", "/api/vip-info", null, { cookie: false });
+  assert.equal(pub.status, 200);
+  const b = pub.json.boxes;
+  assert.deepEqual(Object.keys(b), ["VIP 1", "VIP 2", "VIP 3", "VIP 4"]);
+  assert.ok(b["VIP 2"].photos.length >= 2 && b["VIP 2"].features.length > 3 && b["VIP 2"].tag === "С едой");
+  for (const u of Object.values(b).flatMap(x => [...x.photos, ...x.menuPhotos])) {
+    const r = await call("GET", u, null, { cookie: false });
+    assert.equal(r.status, 200, u);
+  }
+  assert.equal((await call("PUT", "/api/admin/vip-info", { boxes: { "VIP 2": { tag: "X" } } }, { cookie: false })).status, 401);
+  for (const bad of [{ "VIP 9": { tag: "x" } }, { "VIP 2": { photos: ["http://evil.example/a.jpg"] } }, { "VIP 2": { photos: ["/media/0000000000000000.png"] } }, { "VIP 2": { features: "нет" } }]) {
+    assert.equal((await call("PUT", "/api/admin/vip-info", { boxes: bad })).status, 400, JSON.stringify(bad));
+  }
+  const ok = await call("PUT", "/api/admin/vip-info", { boxes: { "VIP 2": { tag: "С едой и напитками", description: "Новое описание", features: ["Стол", "  ", "ТВ"], photos: ["/vip/vip2-2.jpg"] } } });
+  assert.equal(ok.status, 200);
+  const after = (await call("GET", "/api/vip-info", null, { cookie: false })).json.boxes["VIP 2"];
+  assert.equal(after.tag, "С едой и напитками");
+  assert.deepEqual(after.features, ["Стол", "ТВ"]);
+  assert.deepEqual(after.photos, ["/vip/vip2-2.jpg"]);
+  assert.ok(after.menuPhotos.length > 0, "не тронутые поля остаются");
 });
 
 test("VIP: покупка по местам и целиком, повторная продажа и частично проданная ложа", async () => {

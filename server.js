@@ -4,6 +4,7 @@ const path = require("path");
 const store = require("./lib/store");
 const L = require("./lib/logic");
 const B = require("./lib/boards");
+const VI = require("./lib/vipinfo");
 
 const PORT = Number(process.env.PORT) || 3000;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
@@ -14,7 +15,7 @@ if (!SESSION_SECRET) {
 }
 if (!ADMIN_PASSWORD) console.warn("ADMIN_PASSWORD не задан: вход в админ-панель отключён");
 
-let state = { matches: [], orders: [], boards: B.defaultBoards() };
+let state = { matches: [], orders: [], boards: B.defaultBoards(), vipInfo: VI.defaultInfo() };
 const mediaIds = new Map();   // id картинки -> время загрузки
 const mediaHas = id => mediaIds.has(id);
 const soldByMatch = new Map();   // matchId -> Set(индексы мест из оплаченных, не отменённых заказов)
@@ -272,6 +273,7 @@ async function gcMedia() {
   try {
     const used = new Set();
     for (const s of state.boards.slides) if (s.imageId) used.add(s.imageId);
+    for (const id of VI.mediaIdsOf(state.vipInfo)) used.add(id);
     for (const m of state.matches) { if (m.awayLogo) used.add(m.awayLogo); if (m.cubeImage) used.add(m.cubeImage); }
     const now = Date.now();
     for (const [id, created] of [...mediaIds]) {
@@ -279,6 +281,8 @@ async function gcMedia() {
     }
   } catch (err) { console.error("media gc:", err.message); }
 }
+
+app.get("/api/vip-info", (req, res) => res.json({ boxes: state.vipInfo }));
 
 app.get("/api/boards", (req, res) => {
   res.json({ slides: state.boards.slides.filter(s => s.enabled).map(B.withUrl), nextMatch: nextMatch(), clubLogo: "/logo.png" });
@@ -402,6 +406,16 @@ admin.get("/orders.csv", (req, res) => {
   res.set({ "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="orders.csv"' });
   res.send("\ufeff" + rows.map(r => r.map(csvCell).join(";")).join("\r\n"));
 });
+admin.get("/vip-info", (req, res) => res.json({ boxes: state.vipInfo }));
+admin.put("/vip-info", async (req, res) => {
+  const { errors, info } = VI.cleanInfo((req.body || {}).boxes, state.vipInfo, mediaHas);
+  if (errors.length) return res.status(400).json({ error: "validation", details: errors });
+  const old = state.vipInfo;
+  state.vipInfo = info;
+  if (!await persist(res, null, () => { state.vipInfo = old; })) return;
+  gcMedia();
+  res.json({ boxes: info });
+});
 admin.get("/boards", (req, res) => res.json({ slides: state.boards.slides.map(B.withUrl), nextMatch: nextMatch(), clubLogo: "/logo.png" }));
 admin.put("/boards", async (req, res) => {
   const { errors, slides } = B.cleanSlides((req.body || {}).slides, mediaHas);
@@ -447,11 +461,12 @@ async function main() {
   const loaded = await store.load();
   if (loaded && Array.isArray(loaded.matches) && Array.isArray(loaded.orders)) state = loaded;
   else {
-    state = { matches: [L.defaultMatch({ title: "Футзал · Название матча", status: "on_sale", demoFill: 0.3 })], orders: [], boards: B.defaultBoards() };
+    state = { matches: [L.defaultMatch({ title: "Футзал · Название матча", status: "on_sale", demoFill: 0.3 })], orders: [], boards: B.defaultBoards(), vipInfo: VI.defaultInfo() };
     await store.save(state);
     console.log("создан демо-матч");
   }
   if (!state.boards || !Array.isArray(state.boards.slides)) { state.boards = B.defaultBoards(); await store.save(state); }
+  if (!state.vipInfo) { state.vipInfo = VI.defaultInfo(); await store.save(state); }
   for (const m of state.matches) {
     if (m.awayLogo === undefined) m.awayLogo = null;
     if (m.cubeImage === undefined) m.cubeImage = null;

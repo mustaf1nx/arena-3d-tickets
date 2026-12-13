@@ -528,15 +528,86 @@
     if (v === view) return;
     if (view === "matches" && dirty && !confirm("Несохранённые изменения матча будут потеряны. Продолжить?")) return;
     if (view === "boards" && boardsDirty && !confirm("Несохранённые изменения бортов будут потеряны. Продолжить?")) return;
+    if (view === "vip" && vipDirty && !confirm("Несохранённые изменения описаний лож будут потеряны. Продолжить?")) return;
     view = v;
-    $("#navMatches").classList.toggle("active", v === "matches"); $("#navBoards").classList.toggle("active", v === "boards");
-    $(".layout").classList.toggle("hidden", v !== "matches"); $("#boardsView").classList.toggle("hidden", v !== "boards");
+    $("#navMatches").classList.toggle("active", v === "matches"); $("#navBoards").classList.toggle("active", v === "boards"); $("#navVip").classList.toggle("active", v === "vip");
+    $(".layout").classList.toggle("hidden", v !== "matches"); $("#boardsView").classList.toggle("hidden", v !== "boards"); $("#vipView").classList.toggle("hidden", v !== "vip");
     cancelAnimationFrame(previewRaf);
+    if (v === "vip") loadVip().catch(e => { if (e.message !== "unauthorized") toast(errText(e), true); });
     if (v === "boards") loadBoards().catch(e => { if (e.message !== "unauthorized") toast(errText(e), true); });
     else if (dirty) { /* остаёмся на текущем черновике матча */ }
   }
   $("#navMatches").addEventListener("click", () => setView("matches"));
   $("#navBoards").addEventListener("click", () => setView("boards"));
+  $("#navVip").addEventListener("click", () => setView("vip"));
+
+  // ---------- описания VIP-лож ----------
+  let vipDraft = null, vipDirty = false, vipSaveBtn = null, vipMsg = null;
+  async function loadVip() {
+    vipDraft = (await api("/api/admin/vip-info")).boxes; vipDirty = false;
+    renderVip();
+  }
+  function markVipDirty() {
+    vipDirty = true;
+    if (vipMsg) { vipMsg.textContent = "Есть несохранённые изменения"; vipMsg.classList.add("dirty"); }
+    if (vipSaveBtn) vipSaveBtn.disabled = false;
+  }
+  function photoList(b, key, label, hint) {
+    const box = h("div");
+    const render = () => {
+      box.replaceChildren();
+      const row = h("div", { class: "vph" });
+      b[key].forEach((u, i) => {
+        const move = d => { const j = i + d; if (j < 0 || j >= b[key].length) return; [b[key][i], b[key][j]] = [b[key][j], b[key][i]]; markVipDirty(); render(); };
+        row.append(h("div", { class: "ph" }, h("img", { src: u, alt: "" }),
+          h("div", { class: "acts" },
+            h("button", { class: "btn sm", disabled: i === 0, onclick: () => move(-1), title: "Левее" }, "◀"),
+            h("button", { class: "btn sm danger", onclick: () => { b[key].splice(i, 1); markVipDirty(); render(); }, title: "Убрать" }, "×"),
+            h("button", { class: "btn sm", disabled: i === b[key].length - 1, onclick: () => move(1), title: "Правее" }, "▶"))));
+      });
+      box.append(row, b[key].length < 12 ? h("button", { class: "btn sm", onclick: () => pickFile(async f => {
+        try { const up = await uploadImage(f, 1600, 1200); b[key].push(up.url); markVipDirty(); render(); } catch (e) { toast(errText(e), true); }
+      }) }, "+ Добавить фото") : h("div", { class: "hint" }, "Максимум 12 фото"));
+    };
+    render();
+    return h("div", { class: "f2", style: "margin-top:12px" }, h("span", {}, label), box, hint ? h("div", { class: "hint" }, hint) : null);
+  }
+  function renderVip() {
+    const root = $("#vipView"); root.replaceChildren();
+    const cards = ["VIP 1", "VIP 2", "VIP 3", "VIP 4"].map(name => {
+      const b = vipDraft[name];
+      const tag = h("input", { type: "text", maxlength: 30, value: b.tag, placeholder: "Например: С едой" });
+      tag.addEventListener("input", () => { b.tag = tag.value; markVipDirty(); });
+      const desc = h("textarea", { class: "vt", maxlength: 600 }); desc.value = b.description;
+      desc.addEventListener("input", () => { b.description = desc.value; markVipDirty(); });
+      const inc = h("textarea", { class: "vt", maxlength: 300 }); inc.value = b.included;
+      inc.addEventListener("input", () => { b.included = inc.value; markVipDirty(); });
+      const feat = h("textarea", { class: "vt", style: "min-height:110px" }); feat.value = b.features.join("\n");
+      feat.addEventListener("input", () => { b.features = feat.value.split("\n").map(x => x.trim()).filter(Boolean).slice(0, 14); markVipDirty(); });
+      return h("div", { class: "card" }, h("h3", {}, name),
+        h("div", { class: "grid2" },
+          field("Метка на карточке", tag, "Короткая подпись рядом с количеством гостей: «С едой», «С напитками» и т. п. Пусто — не показывать."),
+          field("Что входит (фуршет, напитки)", inc)),
+        field("Описание", desc),
+        field("Удобства в ложе (по одному в строке, не больше 14)", feat),
+        photoList(b, "photos", "Фото ложи", "Первое фото — главное, показывается на карточке. Фото сжимаются при загрузке."),
+        photoList(b, "menuPhotos", "Фото еды и напитков", "Показываются в блоке «Что входит»."));
+    });
+    vipMsg = h("span", { class: "msg" + (vipDirty ? " dirty" : "") }, vipDirty ? "Есть несохранённые изменения" : "Все изменения сохранены");
+    vipSaveBtn = h("button", { class: "btn primary", disabled: !vipDirty, onclick: saveVip }, "Сохранить");
+    root.append(h("div", { class: "bview" },
+      h("h2", {}, "Описание VIP-лож"),
+      h("p", { class: "hint" }, "Фото, описание и удобства показываются покупателям в карточке ложи. Цены, число мест и режим продажи (по местам или целиком) задаются отдельно для каждого матча: Матчи → вкладка «VIP-ложи»."),
+      ...cards,
+      h("div", { class: "savebar", style: "margin: 20px -24px -90px" }, vipMsg, vipSaveBtn)));
+  }
+  async function saveVip() {
+    vipSaveBtn.disabled = true;
+    try {
+      vipDraft = (await api("/api/admin/vip-info", { method: "PUT", body: JSON.stringify({ boxes: vipDraft }) })).boxes; vipDirty = false;
+      renderVip(); toast("Сохранено. Покупатели увидят описания после обновления страницы");
+    } catch (e) { vipSaveBtn.disabled = false; toast(errText(e), true); }
+  }
 
   async function loadBoards() {
     boardsData = await api("/api/admin/boards");
@@ -650,7 +721,7 @@
     } catch (e) { boardsSaveBtn.disabled = false; toast(errText(e), true); }
   }
 
-  window.addEventListener("beforeunload", e => { if (dirty || boardsDirty) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("beforeunload", e => { if (dirty || boardsDirty || vipDirty) { e.preventDefault(); e.returnValue = ""; } });
 
   (async () => {
     try { await api("/api/admin/me"); await showApp(); } catch (_) { showLogin(); }

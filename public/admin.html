@@ -10,8 +10,8 @@
   :root { --bg: #0e1220; --panel: #161c2f; --panel2: #1c2440; --line: #2a3556; --ink: #eef1fb; --mute: #98a3c4; --acc: #6cc3e8; --ok: #31c48d; --warn: #f5a524; --bad: #ef5b6b; }
   * { box-sizing: border-box; }
   html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--ink); font: 14px/1.45 "Segoe UI", system-ui, Arial, sans-serif; }
-  button, input, select { font: inherit; color: inherit; }
-  input, select { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  input, select, textarea { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; }
   input:focus, select:focus { outline: 2px solid var(--acc); border-color: transparent; }
   input[type="checkbox"] { width: 18px; height: 18px; padding: 0; accent-color: var(--acc); }
   .btn { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
@@ -106,7 +106,13 @@
   tbody tr { cursor: default; }
   @media (max-width: 1100px) { .hallwrap { grid-template-columns: 1fr; } .panel { position: static; } }
   .nav { display: flex; gap: 4px; margin-left: 14px; }
-  .navbtn { background: none; border: 0; color: var(--mute); padding: 8px 14px; cursor: pointer; border-radius: 8px; }
+  .vph { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    .vph .ph { position: relative; width: 150px; }
+    .vph .ph img { width: 150px; height: 100px; object-fit: cover; border-radius: 10px; display: block; border: 1px solid var(--line, #2a3358); }
+    .vph .ph .acts { display: flex; gap: 4px; margin-top: 4px; justify-content: space-between; }
+    .vph .ph .acts .btn { padding: 2px 8px; }
+textarea.vt { width: 100%; min-height: 76px; resize: vertical; }
+.navbtn { background: none; border: 0; color: var(--mute); padding: 8px 14px; cursor: pointer; border-radius: 8px; }
   .navbtn:hover { color: var(--ink); }
   .navbtn.active { background: var(--panel2); color: var(--ink); }
   .bview { padding: 20px 24px 90px; max-width: 1280px; margin: 0 auto; }
@@ -145,7 +151,7 @@
   <header class="bar">
     <img class="bar-logo" src="logo-192.png" alt="">
     <b>FC Semey Tickets · админ-панель</b>
-    <nav class="nav"><button class="navbtn active" id="navMatches">Матчи</button><button class="navbtn" id="navBoards">Борты и спонсоры</button></nav>
+    <nav class="nav"><button class="navbtn active" id="navMatches">Матчи</button><button class="navbtn" id="navBoards">Борты и спонсоры</button><button class="navbtn" id="navVip">Описание VIP-лож</button></nav>
     <span class="sp"></span>
     <a href="/" target="_blank" rel="noopener">Открыть сайт ↗</a>
     <button class="btn sm" id="logout">Выйти</button>
@@ -161,6 +167,7 @@
     <main id="main"></main>
   </div>
   <section id="boardsView" class="hidden"></section>
+  <section id="vipView" class="hidden"></section>
 </div>
 <div id="toast"></div>
 <script src="hall-map.js" defer></script>
