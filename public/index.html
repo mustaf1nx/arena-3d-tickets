@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FC Semey Tickets</title>
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="logo-192.png">
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; }
@@ -14,7 +16,8 @@
 
   .top { position: fixed; top: 0; left: 0; right: 0; z-index: 2; display: flex; align-items: center; gap: 16px; padding: 16px 24px; pointer-events: none; }
   .top > * { pointer-events: auto; }
-  .brand { font-size: 22px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,.7); }
+  .brand { display: flex; align-items: center; gap: 12px; font-size: 22px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,.7); }
+  .brand img { width: 46px; height: 46px; filter: drop-shadow(0 2px 8px rgba(0,0,0,.6)); }
   .event { margin-left: auto; text-align: right; font-size: 13px; opacity: .92; text-shadow: 0 2px 10px rgba(0,0,0,.7); }
   .event b { display: block; font-size: 17px; }
   .demo-tag { font-size: 11px; opacity: .6; }
@@ -99,7 +102,7 @@
 <div id="scene"></div>
 
 <header class="top">
-  <div class="brand" id="brand"></div>
+  <div class="brand"><img src="logo-192.png" alt="FC Semey Futsal Club"><span id="brand"></span></div>
   <div class="event">
     <b id="eventName"></b>
     <span id="venueName"></span>
@@ -429,6 +432,14 @@ const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.4 }
 });
 
 // табло под куполом
+const logoImg = new Image();
+function stampCourtLogo() {
+  const cv = court.material.map.image, x = cv.getContext("2d"), d = 5.2 * 50;
+  x.drawImage(logoImg, cv.width / 2 - d / 2, cv.height / 2 - d / 2, d, d);
+  court.material.map.needsUpdate = true;
+}
+logoImg.onload = () => { drawScoreboard(); stampCourtLogo(); };
+logoImg.src = "logo.png";
 const sbCanvas = document.createElement("canvas");
 sbCanvas.width = 1024; sbCanvas.height = 512;
 const sbTex = new THREE.CanvasTexture(sbCanvas);
@@ -447,6 +458,7 @@ function drawScoreboard() {
   x.font = "bold 46px Segoe UI, Arial"; x.fillStyle = "#fff";
   x.fillText(MATCH.home.toUpperCase().slice(0, 14), 230, 440); x.fillText(MATCH.away.toUpperCase().slice(0, 14), 794, 440);
   x.font = "34px Segoe UI, Arial"; x.fillStyle = "#cfd8ff"; x.fillText(fmtDate(MATCH.startsAt), 512, 360);
+  if (logoImg.complete && logoImg.naturalWidth) x.drawImage(logoImg, 150, 222, 160, 160);
   sbTex.needsUpdate = true;
 }
 drawScoreboard();

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>FC Semey Tickets — админ-панель</title>
+<link rel="icon" type="image/png" href="favicon.png">
 <style>
   :root { --bg: #0e1220; --panel: #161c2f; --panel2: #1c2440; --line: #2a3556; --ink: #eef1fb; --mute: #98a3c4; --acc: #3b82ff; --ok: #31c48d; --warn: #f5a524; --bad: #ef5b6b; }
   * { box-sizing: border-box; }
@@ -23,7 +24,10 @@
 
   #login { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; }
   #login form { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 28px; width: min(380px, 100%); }
-  #login h1 { margin: 0 0 4px; font-size: 22px; }
+  #login h1 { margin: 0 0 4px; font-size: 22px; text-align: center; }
+  #login p { text-align: center; }
+  .login-logo { width: 96px; height: 96px; display: block; margin: 0 auto 14px; }
+  .bar-logo { width: 34px; height: 34px; margin-right: -6px; }
   #login p { color: var(--mute); margin: 0 0 18px; }
   #login .err { color: var(--bad); min-height: 20px; margin: 8px 0; }
 
@@ -105,6 +109,7 @@
 <body>
 <section id="login" class="hidden">
   <form id="loginForm">
+    <img class="login-logo" src="logo-192.png" alt="FC Semey Futsal Club">
     <h1>FC Semey Tickets</h1>
     <p>Вход в админ-панель</p>
     <input id="pw" type="password" placeholder="Пароль" autocomplete="current-password" required>
@@ -115,6 +120,7 @@
 
 <div id="app" class="hidden">
   <header class="bar">
+    <img class="bar-logo" src="logo-192.png" alt="">
     <b>FC Semey Tickets · админ-панель</b>
     <span class="sp"></span>
     <a href="/" target="_blank" rel="noopener">Открыть сайт ↗</a>
