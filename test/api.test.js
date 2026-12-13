@@ -1,0 +1,174 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const path = require("node:path");
+const os = require("node:os");
+const fs = require("node:fs");
+
+const PORT = 3900 + Math.floor(Math.random() * 90);
+const BASE = `http://127.0.0.1:${PORT}`;
+const DATA = path.join(os.tmpdir(), `fc-test-${process.pid}.json`);
+let proc, cookie = "";
+
+async function call(method, url, body, opts = {}) {
+  const headers = { ...(body ? { "Content-Type": "application/json" } : {}), ...(opts.cookie !== false && cookie ? { Cookie: cookie } : {}), ...(opts.headers || {}) };
+  const r = await fetch(BASE + url, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  let json = null;
+  const text = await r.text();
+  try { json = JSON.parse(text); } catch (_) { /* csv/html */ }
+  return { status: r.status, json, text, headers: r.headers };
+}
+
+test.before(async () => {
+  fs.rmSync(DATA, { force: true });
+  proc = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {
+    env: { ...process.env, PORT: String(PORT), DATA_FILE: DATA, ADMIN_PASSWORD: "pw-for-tests", SESSION_SECRET: "test-secret", DATABASE_URL: "" },
+    stdio: "ignore",
+  });
+  for (let i = 0; i < 50; i++) {
+    try { if ((await fetch(BASE + "/healthz")).ok) return; } catch (_) { /* ждём */ }
+    await new Promise(r => setTimeout(r, 100));
+  }
+  throw new Error("сервер не запустился");
+});
+test.after(() => { proc.kill(); fs.rmSync(DATA, { force: true }); });
+
+let matchId, freeSeat;
+const order = (seats, extra = {}) => call("POST", `/api/matches/${matchId}/orders`, { seats, name: "Иван Петров", phone: "+7 777 123 45 67", ...extra }, { cookie: false });
+
+test("публичный список и состояние матча", async () => {
+  const list = await call("GET", "/api/matches", null, { cookie: false });
+  assert.equal(list.status, 200);
+  assert.equal(list.json.matches.length, 1);
+  matchId = list.json.matches[0].id;
+  const st = await call("GET", `/api/matches/${matchId}/state`, null, { cookie: false });
+  assert.equal(st.status, 200);
+  assert.ok(st.json.tiers.length >= 1);
+  const sold = new Set(st.json.sold);
+  assert.ok(sold.size > 1000, "демо-заполнение даёт проданные места");
+  // первое свободное место обычного сектора
+  const seats = require("../lib/logic").SEATS;
+  freeSeat = seats.find(s => !s.flag && !sold.has(s.i) && !st.json.closedSectors.includes(s.sector)).i;
+});
+
+test("админ-API закрыто без входа", async () => {
+  for (const [m, u] of [["GET", "/api/admin/matches"], ["GET", "/api/admin/orders"], ["POST", "/api/admin/matches"], ["GET", "/api/admin/orders.csv"]]) {
+    const r = await call(m, u, m === "POST" ? {} : null, { cookie: false });
+    assert.equal(r.status, 401, `${m} ${u}`);
+  }
+});
+
+test("вход: неверный пароль отклоняется, верный выдаёт защищённую cookie", async () => {
+  const bad = await call("POST", "/api/admin/login", { password: "wrong" }, { cookie: false });
+  assert.equal(bad.status, 401);
+  const ok = await call("POST", "/api/admin/login", { password: "pw-for-tests" }, { cookie: false });
+  assert.equal(ok.status, 200);
+  const set = ok.headers.get("set-cookie");
+  assert.match(set, /HttpOnly/);
+  assert.match(set, /SameSite=Strict/);
+  cookie = set.split(";")[0];
+  assert.equal((await call("GET", "/api/admin/me")).status, 200);
+});
+
+test("подделанная cookie не проходит", async () => {
+  const r = await call("GET", "/api/admin/me", null, { cookie: false, headers: { Cookie: "fc_admin=9999999999999.deadbeef" } });
+  assert.equal(r.status, 401);
+});
+
+test("чужой Origin блокируется у изменяющих запросов", async () => {
+  const r = await call("POST", "/api/admin/matches", {}, { headers: { Origin: "https://evil.example" } });
+  assert.equal(r.status, 403);
+});
+
+test("заказ: валидация, покупка, повторная покупка того же места", async () => {
+  assert.equal((await order([freeSeat], { name: "" })).status, 400);
+  assert.equal((await order([freeSeat], { phone: "123" })).status, 400);
+  assert.equal((await order([-1])).status, 400);
+  assert.equal((await order([freeSeat, freeSeat])).status, 400);
+  const ok = await order([freeSeat]);
+  assert.equal(ok.status, 201);
+  assert.match(ok.json.orderId, /^FC-/);
+  assert.ok(ok.json.total > 0);
+  const again = await order([freeSeat]);
+  assert.equal(again.status, 409);
+  assert.equal(again.json.error, "seat_taken");
+  const st = await call("GET", `/api/matches/${matchId}/state`, null, { cookie: false });
+  assert.ok(st.json.sold.includes(freeSeat));
+});
+
+test("цена считается на сервере: фиксированная цена сектора важнее тарифа", async () => {
+  const seats = require("../lib/logic").SEATS;
+  const st = (await call("GET", `/api/matches/${matchId}/state`, null, { cookie: false })).json;
+  const sold = new Set(st.sold);
+  const seat = seats.find(s => !s.flag && !sold.has(s.i) && s.sector === "A3");
+  const m = (await call("GET", "/api/admin/matches")).json.matches[0];
+  const upd = await call("PUT", `/api/admin/matches/${matchId}`, { sectorPrices: { A3: 12345 } });
+  assert.equal(upd.status, 200);
+  const r = await order([seat.i]);
+  assert.equal(r.status, 201);
+  assert.equal(r.json.total, 12345);
+  assert.equal(m.tiers.length >= 1, true);
+});
+
+test("закрытый сектор нельзя купить, после открытия можно", async () => {
+  const seats = require("../lib/logic").SEATS;
+  const st = (await call("GET", `/api/matches/${matchId}/state`, null, { cookie: false })).json;
+  const sold = new Set(st.sold);
+  const seat = seats.find(s => !s.flag && !sold.has(s.i) && s.sector === "B3");
+  assert.equal((await call("PUT", `/api/admin/matches/${matchId}`, { closedSectors: ["B3"] })).status, 200);
+  const closed = await order([seat.i]);
+  assert.equal(closed.status, 409);
+  assert.equal(closed.json.error, "not_available");
+  assert.ok((await call("GET", `/api/matches/${matchId}/state`, null, { cookie: false })).json.closedSectors.includes("B3"));
+  assert.equal((await call("PUT", `/api/admin/matches/${matchId}`, { closedSectors: [] })).status, 200);
+  assert.equal((await order([seat.i])).status, 201);
+});
+
+test("продажа приостановлена: покупка запрещена", async () => {
+  await call("PUT", `/api/admin/matches/${matchId}`, { status: "closed" });
+  const seats = require("../lib/logic").SEATS;
+  const sold = new Set((await call("GET", `/api/matches/${matchId}/state`, null, { cookie: false })).json.sold);
+  const seat = seats.find(s => !s.flag && !sold.has(s.i));
+  assert.equal((await order([seat.i])).json.error, "sales_closed");
+  await call("PUT", `/api/admin/matches/${matchId}`, { status: "on_sale" });
+});
+
+test("валидация матча: плохие данные отклоняются", async () => {
+  assert.equal((await call("PUT", `/api/admin/matches/${matchId}`, { tiers: [{ label: "x", maxRow: 5, price: -1 }] })).status, 400);
+  assert.equal((await call("PUT", `/api/admin/matches/${matchId}`, { closedSectors: ["ZZ9"] })).status, 400);
+  assert.equal((await call("PUT", `/api/admin/matches/${matchId}`, { status: "hacked" })).status, 400);
+  assert.equal((await call("PUT", `/api/admin/matches/${matchId}`, { sectorPrices: { A1: 1.5 } })).status, 400);
+});
+
+test("отмена заказа возвращает места в продажу", async () => {
+  const orders = (await call("GET", `/api/admin/orders?matchId=${matchId}`)).json.orders;
+  const o = orders.find(x => x.seats.some(s => s.i === freeSeat));
+  assert.ok(o);
+  assert.equal((await call("POST", `/api/admin/orders/${o.id}/cancel`, {})).status, 200);
+  assert.equal((await call("POST", `/api/admin/orders/${o.id}/cancel`, {})).status, 409);
+  const st = (await call("GET", `/api/matches/${matchId}/state`, null, { cookie: false })).json;
+  assert.equal(st.sold.includes(freeSeat), false);
+  assert.equal((await order([freeSeat])).status, 201);
+});
+
+test("копия матча, удаление, CSV", async () => {
+  const copy = await call("POST", "/api/admin/matches", { copyFrom: matchId });
+  assert.equal(copy.status, 201);
+  assert.equal(copy.json.status, "draft");
+  assert.deepEqual(copy.json.tiers, (await call("GET", "/api/admin/matches")).json.matches.find(m => m.id === matchId).tiers);
+  // черновик не виден публично
+  assert.equal((await call("GET", `/api/matches/${copy.json.id}/state`, null, { cookie: false })).status, 404);
+  assert.equal((await call("DELETE", `/api/admin/matches/${matchId}`)).status, 409);
+  assert.equal((await call("DELETE", `/api/admin/matches/${copy.json.id}`)).status, 200);
+  const csv = await call("GET", `/api/admin/orders.csv?matchId=${matchId}`);
+  assert.equal(csv.status, 200);
+  assert.match(csv.text, /Заказ;Дата/);
+});
+
+test("статика: админка отдаётся, серверные файлы — нет", async () => {
+  assert.equal((await call("GET", "/admin", null, { cookie: false })).status, 200);
+  assert.equal((await call("GET", "/", null, { cookie: false })).status, 200);
+  for (const f of ["/server.js", "/package.json", "/lib/store.js", "/data/db.json", "/.env"]) {
+    assert.equal((await call("GET", f, null, { cookie: false })).status, 404, f);
+  }
+});

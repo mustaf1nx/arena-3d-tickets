@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Билеты на футзал — арена 3D (прототип)</title>
+<title>FC Semey Tickets</title>
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; }
@@ -25,6 +25,9 @@
   .btn:disabled { opacity: .45; cursor: default; }
   .btn.sm { padding: 6px 12px; font-size: 13px; }
   .hidden { display: none !important; }
+  select.btn { appearance: auto; max-width: 260px; }
+  select.btn option { color: #000; }
+  .banner { position: fixed; top: 84px; left: 50%; transform: translateX(-50%); z-index: 3; background: rgba(160,30,60,.92); border: 1px solid #ffb3c7; border-radius: 999px; padding: 8px 18px; font-size: 14px; }
 
   .hint { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 2; font-size: 13px; opacity: .8; background: rgba(20,4,16,.6); padding: 6px 14px; border-radius: 999px; pointer-events: none; white-space: nowrap; }
   .info { position: fixed; top: 88px; left: 24px; z-index: 2; width: 290px; background: rgba(20,4,16,.72); border: 1px solid rgba(255,255,255,.2); border-radius: 14px; padding: 12px 16px; font-size: 14px; backdrop-filter: blur(6px); pointer-events: none; }
@@ -103,7 +106,7 @@
     <div class="demo-tag">прототип · оплата не проводится</div>
   </div>
   <button class="btn" id="lightBtn"></button>
-  <button class="btn" id="reset">Сбросить демо</button>
+  <select class="btn hidden" id="matchSelect" aria-label="Матч"></select>
 </header>
 
 <div class="tier-tag" id="tagLower"></div>
@@ -115,6 +118,7 @@
   <span class="title" id="crumbTitle"></span>
 </div>
 <button class="btn hidden" id="schemeBtn">Схема сектора</button>
+<div class="banner hidden" id="salesBanner"></div>
 <div class="hint" id="hint"></div>
 <div class="tooltip hidden" id="tooltip"></div>
 
@@ -172,24 +176,36 @@
 <script src="vendor/UnrealBloomPass.js"></script>
 <script src="seats-data.js"></script>
 <script src="layout-data.js"></script>
-<script>
+<script type="module">
+const showFatal = msg => {
+  const d = document.createElement("div");
+  d.style.cssText = "position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:#0b0410;color:#fff;font:18px Segoe UI,Arial;text-align:center;padding:24px";
+  d.textContent = msg;
+  document.body.appendChild(d);
+};
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  let j = null;
+  try { j = await r.json(); } catch (_) { /* пустой ответ */ }
+  if (!r.ok) { const e = new Error((j && j.error) || String(r.status)); e.status = r.status; e.data = j; throw e; }
+  return j;
+}
+let matchList = [];
+try { matchList = (await api("/api/matches")).matches; } catch (_) { showFatal("Сервер недоступен. Попробуйте позже."); await new Promise(() => {}); }
+const wantedMatch = new URLSearchParams(location.search).get("match");
+const firstMatch = matchList.find(m => m.id === wantedMatch) || matchList.find(m => m.status === "on_sale") || matchList[0];
+if (!firstMatch) { showFatal("Сейчас нет матчей в продаже"); await new Promise(() => {}); }
+let MATCH = firstMatch, STATE = null;
+function applyState(d) {
+  MATCH = d.match;
+  STATE = { tiers: d.tiers, sectorPrices: d.sectorPrices || {}, closed: new Set(d.closedSectors), sold: new Set(d.sold), max: d.maxSeatsPerOrder };
+}
+applyState(await api(`/api/matches/${firstMatch.id}/state`));
+const fmtDate = iso => new Date(iso).toLocaleString("ru-RU", { timeZone: "Asia/Almaty", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+const fmtTime = iso => new Date(iso).toLocaleTimeString("ru-RU", { timeZone: "Asia/Almaty", hour: "2-digit", minute: "2-digit" });
 const CONFIG = {
   currency: "₸",
-  maxSeats: 10,
-  closedSectors: ["D7"],   // на схеме зала D7 серый: сектор не в продаже (убрать из списка, чтобы открыть)
-  brand: "Билеты · Арена",   // название вашего сервиса, заменить на своё
-  eventName: "Футзал · Название матча",
-  teams: ["ХОЗЯЕВА", "ГОСТИ"],
-  venue: "Арена",
-  // Цены-заглушки: организатор задаёт свои категории
-  tiers: [
-    { label: "Ряды 1–6", maxRow: 6, price: 15000 },
-    { label: "Ряды 7–12", maxRow: 12, price: 10000 },
-    { label: "Ряды 13–18", maxRow: 99, price: 6000 },
-  ],
-  demoSoldShare: 0.3,
-  demoSeed: 42,
-  storageKey: "arena-proto-sold-v2",
+  brand: "FC Semey Tickets",
   mapScale: 0.2,
   seatR: 46,
   seatFont: 56,
@@ -214,15 +230,12 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 // ================= данные мест =================
 const seats = window.SEATS.map(([sector, row, seat, x, y, flag], i) => ({
-  i, id: `${sector}|${row}|${seat}|${x}|${y}`, sector, row, seat, px: x, py: y, flag: !!flag, demoSold: false,
+  i, sector, row, seat, px: x, py: y, flag: !!flag,
 }));
-const byId = new Map(seats.map(s => [s.id, s]));
+const byId = new Map(seats.map(s => [s.i, s]));
 const bySector = {};
 seats.forEach(s => (bySector[s.sector] ||= []).push(s));
-const rnd = mulberry32(CONFIG.demoSeed);
-seats.forEach(s => { s.demoSold = !s.flag && rnd() < CONFIG.demoSoldShare; });
 
-let soldSet = new Set(JSON.parse(localStorage.getItem(CONFIG.storageKey) || "[]"));
 const selected = new Set();
 let mode = "overview";           // overview | sector | seat
 let currentSector = null;
@@ -231,15 +244,20 @@ let hoverSector = null;
 let hoverSeat = null;
 
 const fmt = n => n.toLocaleString("ru-RU") + " " + CONFIG.currency;
-const priceOf = s => CONFIG.tiers.find(t => s.row <= t.maxRow).price;
+const priceOf = s => {
+  const o = STATE.sectorPrices[s.sector];
+  if (Number.isInteger(o)) return o;
+  for (const tier of STATE.tiers) if (s.row <= tier.maxRow) return tier.price;
+  return STATE.tiers[STATE.tiers.length - 1].price;
+};
 const tierName = name => INNER.has(name) ? "Нижний ярус" : "Верхний ярус";
 const STATE_TEXT = { free: "свободно", selected: "выбрано", sold: "продано", blocked: "не продаётся (повтор номера в схеме, уточнить)", closed: "сектор закрыт для продажи" };
 
 function stateOf(s) {
-  if (CONFIG.closedSectors.includes(s.sector)) return "closed";
+  if (STATE.closed.has(s.sector)) return "closed";
   if (s.flag) return "blocked";
-  if (s.demoSold || soldSet.has(s.id)) return "sold";
-  if (selected.has(s.id)) return "selected";
+  if (STATE.sold.has(s.i)) return "sold";
+  if (selected.has(s.i)) return "selected";
   return "free";
 }
 function sectorStats(name) {
@@ -411,21 +429,28 @@ const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.4 }
 });
 
 // табло под куполом
-function scoreboardTexture() {
-  const c = document.createElement("canvas"); c.width = 1024; c.height = 512;
-  const x = c.getContext("2d");
+const sbCanvas = document.createElement("canvas");
+sbCanvas.width = 1024; sbCanvas.height = 512;
+const sbTex = new THREE.CanvasTexture(sbCanvas);
+sbTex.anisotropy = 4;
+function drawScoreboard() {
+  const x = sbCanvas.getContext("2d");
   const g = x.createLinearGradient(0, 0, 0, 512);
   g.addColorStop(0, "#0d1a4a"); g.addColorStop(1, "#1a3a8a");
   x.fillStyle = g; x.fillRect(0, 0, 1024, 512);
   x.fillStyle = "#3b82ff"; x.fillRect(0, 0, 1024, 16); x.fillRect(0, 496, 1024, 16);
   x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = "#fff";
-  x.font = "bold 54px Segoe UI, Arial"; x.fillText(CONFIG.eventName.toUpperCase(), 512, 90);
-  x.font = "bold 190px Segoe UI, Arial"; x.fillStyle = "#ffd27a"; x.fillText("0 : 0", 512, 270);
+  let f = 54;
+  do { x.font = `bold ${f}px Segoe UI, Arial`; f -= 2; } while (x.measureText(MATCH.title.toUpperCase()).width > 960 && f > 20);
+  x.fillText(MATCH.title.toUpperCase(), 512, 90);
+  x.font = "bold 170px Segoe UI, Arial"; x.fillStyle = "#ffd27a"; x.fillText(fmtTime(MATCH.startsAt), 512, 265);
   x.font = "bold 46px Segoe UI, Arial"; x.fillStyle = "#fff";
-  x.fillText(CONFIG.teams[0], 230, 440); x.fillText(CONFIG.teams[1], 794, 440);
-  const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t;
+  x.fillText(MATCH.home.toUpperCase().slice(0, 14), 230, 440); x.fillText(MATCH.away.toUpperCase().slice(0, 14), 794, 440);
+  x.font = "34px Segoe UI, Arial"; x.fillStyle = "#cfd8ff"; x.fillText(fmtDate(MATCH.startsAt), 512, 360);
+  sbTex.needsUpdate = true;
 }
-const sbFace = new THREE.MeshBasicMaterial({ map: scoreboardTexture(), toneMapped: false });
+drawScoreboard();
+const sbFace = new THREE.MeshBasicMaterial({ map: sbTex, toneMapped: false });
 const sbDark = new THREE.MeshStandardMaterial({ color: 0x20202a, roughness: 0.5, metalness: 0.7 });
 const scoreboard = new THREE.Mesh(new THREE.BoxGeometry(7, 3.5, 7), [sbFace, sbFace, sbDark, sbDark, sbFace, sbFace]);
 scoreboard.position.set(0, 15.5, 0);
@@ -927,7 +952,7 @@ function pickSeatAt() {
 function showInfo(name) {
   const el = $("info");
   if (!name) { el.innerHTML = "Наведите на сектор"; return; }
-  if (CONFIG.closedSectors.includes(name)) { el.innerHTML = `<b>Сектор ${name}</b> · ${tierName(name)}<small>закрыт для продажи</small>`; return; }
+  if (STATE.closed.has(name)) { el.innerHTML = `<b>Сектор ${name}</b> · ${tierName(name)}<small>закрыт для продажи</small>`; return; }
   const st = sectorStats(name);
   const free = seats.filter(s => s.sector === name && stateOf(s) === "free");
   const from = free.length ? fmt(Math.min(...free.map(priceOf))) : "мест нет";
@@ -1050,7 +1075,7 @@ function renderSeats() {
   }
   for (const s of list) {
     const st = stateOf(s);
-    svg += `<g class="seat ${st}" data-id="${s.id}"><title>${s.sector} · ряд ${s.row} · место ${s.seat} · ${fmt(priceOf(s))} · ${STATE_TEXT[st]}</title>` +
+    svg += `<g class="seat ${st}" data-id="${s.i}"><title>${s.sector} · ряд ${s.row} · место ${s.seat} · ${fmt(priceOf(s))} · ${STATE_TEXT[st]}</title>` +
       `<circle cx="${s.px}" cy="${s.py}" r="${CONFIG.seatR}"/>` +
       `<text x="${s.px}" y="${s.py + CONFIG.seatFont * 0.35}">${s.seat}</text></g>`;
   }
@@ -1062,11 +1087,11 @@ function renderSeats() {
 $("map").addEventListener("click", e => {
   const g = e.target.closest("g.seat");
   if (!g) return;
-  const s = byId.get(g.dataset.id), st = stateOf(s);
+  const s = byId.get(+g.dataset.id), st = stateOf(s);
   if (st === "free") {
-    if (selected.size >= CONFIG.maxSeats) { toast(`Не больше ${CONFIG.maxSeats} мест в одном заказе`); return; }
-    selected.add(s.id);
-  } else if (st === "selected") selected.delete(s.id);
+    if (selected.size >= STATE.max) { toast(`Не больше ${STATE.max} мест в одном заказе`); return; }
+    selected.add(s.i);
+  } else if (st === "selected") selected.delete(s.i);
   else { toast(STATE_TEXT[st].charAt(0).toUpperCase() + STATE_TEXT[st].slice(1)); return; }
   refreshAll();
 });
@@ -1077,30 +1102,30 @@ $("panelClose").addEventListener("click", () => $("seatPanel").classList.remove(
 function toggleSeat(s) {
   const st = stateOf(s);
   if (st === "free") {
-    if (selected.size >= CONFIG.maxSeats) { toast(`Не больше ${CONFIG.maxSeats} мест в одном заказе`); return; }
-    selected.add(s.id);
-  } else if (st === "selected") selected.delete(s.id);
+    if (selected.size >= STATE.max) { toast(`Не больше ${STATE.max} мест в одном заказе`); return; }
+    selected.add(s.i);
+  } else if (st === "selected") selected.delete(s.i);
   refreshAll();
   updateSeatCard();
 }
 function renderCart() {
   const items = [...selected].map(id => byId.get(id)).sort((a, b) => sectorSort(a.sector, b.sector) || a.row - b.row || a.seat - b.seat);
   $("cartList").innerHTML = items.map(s =>
-    `<li><span>${s.sector} · ряд ${s.row} · место ${s.seat}</span><b>${fmt(priceOf(s))}</b><button data-remove="${s.id}" title="Убрать">×</button></li>`).join("");
+    `<li><span>${s.sector} · ряд ${s.row} · место ${s.seat}</span><b>${fmt(priceOf(s))}</b><button data-remove="${s.i}" title="Убрать">×</button></li>`).join("");
   $("cartCount").textContent = items.length;
   $("cartTotal").textContent = fmt(items.reduce((acc, s) => acc + priceOf(s), 0));
   $("cartEmpty").style.display = items.length ? "none" : "block";
-  $("checkout").disabled = items.length === 0;
+  $("checkout").disabled = items.length === 0 || MATCH.status !== "on_sale";
 }
 function refreshLabels() {
   const lf = fromPrice(true), uf = fromPrice(false);
   $("tagLower").textContent = `НИЖНИЙ ЯРУС · от ${lf ? fmt(lf) : "—"}`;
   $("tagUpper").textContent = `ВЕРХНИЙ ЯРУС · от ${uf ? fmt(uf) : "—"}`;
-  const key = `${lf}|${uf}`;
+  const key = `${lf}|${uf}|${MATCH.title}`;
   if (refreshLabels.key !== key) {
     refreshLabels.key = key;
-    drawLed(ledLow, `${CONFIG.eventName.toUpperCase()}  ·  НИЖНИЙ ЯРУС ОТ ${lf ? fmt(lf) : "—"}`, "#1a2a9e", "#3158e0");
-    drawLed(ledUp, `ВЕРХНИЙ ЯРУС ОТ ${uf ? fmt(uf) : "—"}  ·  ${CONFIG.eventName.toUpperCase()}`, "#12206e", "#2a4fc0");
+    drawLed(ledLow, `${MATCH.title.toUpperCase()}  ·  НИЖНИЙ ЯРУС ОТ ${lf ? fmt(lf) : "—"}`, "#1a2a9e", "#3158e0");
+    drawLed(ledUp, `ВЕРХНИЙ ЯРУС ОТ ${uf ? fmt(uf) : "—"}  ·  ${MATCH.title.toUpperCase()}`, "#12206e", "#2a4fc0");
   }
 }
 function refreshAll() {
@@ -1112,7 +1137,7 @@ function refreshAll() {
 $("cartList").addEventListener("click", e => {
   const b = e.target.closest("button[data-remove]");
   if (!b) return;
-  selected.delete(b.dataset.remove);
+  selected.delete(+b.dataset.remove);
   refreshAll(); updateSeatCard();
 });
 $("cartToggle").addEventListener("click", () => $("cartDrawer").classList.toggle("hidden"));
@@ -1123,13 +1148,6 @@ $("nL").addEventListener("click", () => moveSeat("L"));
 $("nR").addEventListener("click", () => moveSeat("R"));
 $("nF").addEventListener("click", () => moveSeat("F"));
 $("nB").addEventListener("click", () => moveSeat("B"));
-$("reset").addEventListener("click", () => {
-  soldSet = new Set();
-  localStorage.removeItem(CONFIG.storageKey);
-  selected.clear();
-  refreshAll(); updateSeatCard();
-  toast("Демо сброшено");
-});
 function toast(msg) {
   const t = $("toast");
   t.textContent = msg; t.classList.add("show");
@@ -1137,7 +1155,13 @@ function toast(msg) {
   toast._t = setTimeout(() => t.classList.remove("show"), 2500);
 }
 
-// ================= оформление заказа (демо) =================
+// ================= оформление заказа =================
+const ORDER_ERRORS = {
+  bad_name: "Укажите имя и фамилию", bad_phone: "Укажите телефон", bad_email: "Проверьте e-mail",
+  sales_closed: "Продажа на этот матч приостановлена", seat_taken: "Часть мест уже купили, они убраны из корзины",
+  not_available: "Часть мест недоступна, они убраны из корзины", too_many_requests: "Слишком много попыток, подождите минуту",
+  storage_unavailable: "Сервис временно недоступен, повторите чуть позже",
+};
 function openCheckout() {
   const items = [...selected].map(id => byId.get(id));
   const total = items.reduce((acc, s) => acc + priceOf(s), 0);
@@ -1146,34 +1170,44 @@ function openCheckout() {
   body.innerHTML = `
     <h2>Оформление заказа</h2>
     <form id="form" novalidate>
-      <label for="fname">Имя и фамилия</label><input id="fname" autocomplete="name">
-      <label for="fphone">Телефон</label><input id="fphone" placeholder="+7 777 000 00 00" autocomplete="tel">
-      <label for="femail">E-mail (необязательно)</label><input id="femail" type="email" autocomplete="email">
+      <label for="fname">Имя и фамилия</label><input id="fname" autocomplete="name" maxlength="80">
+      <label for="fphone">Телефон</label><input id="fphone" placeholder="+7 777 000 00 00" autocomplete="tel" maxlength="24">
+      <label for="femail">E-mail (необязательно)</label><input id="femail" type="email" autocomplete="email" maxlength="120">
       <div class="summary">${list}<br><b>Итого: ${fmt(total)}</b></div>
       <div class="err" id="ferr"></div>
       <div class="actions">
         <button type="button" class="btn" id="fcancel">Отмена</button>
-        <button type="submit" class="btn primary">Оплатить (демо)</button>
+        <button type="submit" class="btn primary" id="fpay">Оплатить (демо)</button>
       </div>
     </form>`;
   $("modal").classList.remove("hidden");
   $("fcancel").onclick = closeModal;
-  $("form").onsubmit = e => {
+  $("form").onsubmit = async e => {
     e.preventDefault();
-    const name = $("fname").value.trim(), phone = $("fphone").value.trim();
-    if (name.length < 2) { $("ferr").textContent = "Укажите имя"; return; }
-    if (!/^\+?\d[\d\s()-]{9,}$/.test(phone)) { $("ferr").textContent = "Укажите телефон"; return; }
-    const orderId = "DEMO-" + Date.now().toString(36).toUpperCase();
-    items.forEach(s => soldSet.add(s.id));
-    localStorage.setItem(CONFIG.storageKey, JSON.stringify([...soldSet]));
-    selected.clear();
-    body.innerHTML = `
-      <h2>Заказ оформлен (демо)</h2>
-      <p>Номер заказа: <b>${orderId}</b></p>
-      <div class="summary">${list}<br><b>Итого: ${fmt(total)}</b></div>
-      <p style="font-size:13px;opacity:.7">Оплаты не было: места отмечены проданными только в этом браузере.</p>
-      <div class="actions"><button class="btn primary" id="fdone">Готово</button></div>`;
-    $("fdone").onclick = () => { closeModal(); refreshAll(); updateSeatCard(); };
+    const name = $("fname").value.trim(), phone = $("fphone").value.trim(), email = $("femail").value.trim();
+    if (name.length < 2) { $("ferr").textContent = ORDER_ERRORS.bad_name; return; }
+    if (!/^\+?\d[\d\s()-]{9,19}$/.test(phone)) { $("ferr").textContent = ORDER_ERRORS.bad_phone; return; }
+    $("fpay").disabled = true;
+    try {
+      const res = await api(`/api/matches/${MATCH.id}/orders`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ seats: items.map(s => s.i), name, phone, email }),
+      });
+      res.seats.forEach(x => STATE.sold.add(x.i));
+      selected.clear();
+      body.innerHTML = `
+        <h2>Заказ оформлен (демо)</h2>
+        <p>Номер заказа: <b>${res.orderId}</b></p>
+        <div class="summary">${res.seats.map(s => `${s.sector} · ряд ${s.row} · место ${s.seat} — ${fmt(s.price)}`).join("<br>")}<br><b>Итого: ${fmt(res.total)}</b></div>
+        <p style="font-size:13px;opacity:.7">Оплата в этой версии демонстрационная: деньги не списываются.</p>
+        <div class="actions"><button class="btn primary" id="fdone">Готово</button></div>`;
+      $("fdone").onclick = () => { closeModal(); refreshAll(); updateSeatCard(); };
+      refreshAll();
+    } catch (err) {
+      $("fpay").disabled = false;
+      $("ferr").textContent = ORDER_ERRORS[err.message] || "Не удалось оформить заказ";
+      if (err.status === 409) { await syncState(); if (selected.size === 0) closeModal(); else openCheckout(); }
+    }
   };
 }
 function closeModal() { $("modal").classList.add("hidden"); }
@@ -1181,9 +1215,49 @@ $("checkout").addEventListener("click", openCheckout);
 $("modal").addEventListener("click", e => { if (e.target.id === "modal") closeModal(); });
 
 // ================= старт =================
-$("brand").textContent = CONFIG.brand;
-$("eventName").textContent = CONFIG.eventName;
-$("venueName").textContent = CONFIG.venue;
+function renderHeader() {
+  $("brand").textContent = CONFIG.brand;
+  $("eventName").textContent = MATCH.title;
+  $("venueName").textContent = `${fmtDate(MATCH.startsAt)} · ${MATCH.venue}`;
+  document.title = `${MATCH.title} — ${CONFIG.brand}`;
+  const b = $("salesBanner");
+  b.textContent = MATCH.status === "on_sale" ? "" : "Продажа на этот матч приостановлена";
+  b.classList.toggle("hidden", MATCH.status === "on_sale");
+}
+(function initMatchSelect() {
+  const sel = $("matchSelect");
+  if (matchList.length < 2) return;
+  sel.innerHTML = "";
+  matchList.forEach(m => {
+    const o = document.createElement("option");
+    o.value = m.id; o.textContent = `${m.title} · ${fmtDate(m.startsAt)}`;
+    sel.appendChild(o);
+  });
+  sel.value = MATCH.id;
+  sel.classList.remove("hidden");
+  sel.addEventListener("change", () => { location.search = "?match=" + encodeURIComponent(sel.value); });
+})();
+function pruneSelected() {
+  let removed = 0;
+  for (const id of [...selected]) { if (stateOf(byId.get(id)) !== "selected") { selected.delete(id); removed++; } }
+  if (removed) toast("Часть выбранных мест стала недоступна и убрана из корзины");
+}
+async function syncState() {
+  try {
+    applyState(await api(`/api/matches/${MATCH.id}/state`));
+  } catch (err) {
+    if (err.status === 404) location.search = "";
+    return;
+  }
+  pruneSelected();
+  renderHeader();
+  drawScoreboard();
+  refreshAll();
+  updateSeatCard();
+  if (mode === "overview" && hoverSector) showInfo(hoverSector);
+}
+setInterval(() => { if (!document.hidden) syncState(); }, 15000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) syncState(); });
 const LIGHTING = {
   match: { bg: 0x16171c, fog: 0.0022, hemi: 0.6, sky: 0xe6ecf8, ground: 0x7a6f62, key: 0.25, wash: 0, spot: 0.2, shell: 0xa89d88, shellEm: 0x14110c, bloom: 0.2, show: false },
   show: { bg: 0x0b0410, fog: 0.005, hemi: 0.75, sky: 0x7a86c8, ground: 0x1a0c22, key: 0.35, wash: 1.1, spot: 0.3, shell: 0x150b1f, shellEm: 0x000000, bloom: 0.45, show: true },
@@ -1202,9 +1276,11 @@ function setLighting(name) {
 }
 $("lightBtn").addEventListener("click", () => setLighting(setLighting.mode === "match" ? "show" : "match"));
 setLighting("match");
+renderHeader();
 setUi();
 refreshAll();
 requestAnimationFrame(animate);
+window.__app = { get mode() { return mode; }, seats, byId, selected, stateOf, enterSector, enterSeat, getState: () => STATE, getMatch: () => MATCH };
 </script>
 </body>
 </html>

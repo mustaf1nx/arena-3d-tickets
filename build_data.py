@@ -4,7 +4,7 @@ from pathlib import Path
 
 here = Path(__file__).resolve().parent
 src = here / "data" / "arena_seats.csv"
-dst = here / "seats-data.js"
+dst = here / "public" / "seats-data.js"
 
 seats = []
 with open(src, encoding="utf-8-sig", newline="") as f:

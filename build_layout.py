@@ -1,4 +1,4 @@
-"""Достаёт контуры секторов из векторной карты в PDF плана посадки и считает раскладку рядов.
+﻿"""Достаёт контуры секторов из векторной карты в PDF плана посадки и считает раскладку рядов.
 
 Запуск: python build_layout.py "<путь к PDF плана посадки>"
 Результат: layout-data.js (window.LAYOUT)
@@ -134,7 +134,7 @@ def main():
         print(f"{name} {kind:5} rows {rmin}-{rmin + rows - 1} pitch {pitch:.2f} m depth {t1 - t0:.1f} m width front {widths[0]:.1f} back {widths[-1]:.1f}")
 
     data = {"scale": S, "sectors": sectors}
-    (here / "layout-data.js").write_text("window.LAYOUT = " + json.dumps(data, separators=(",", ":")) + ";\n", encoding="utf-8")
+    (here / "public" / "layout-data.js").write_text("window.LAYOUT = " + json.dumps(data, separators=(",", ":")) + ";\n", encoding="utf-8")
     print("saved layout-data.js")
 
 

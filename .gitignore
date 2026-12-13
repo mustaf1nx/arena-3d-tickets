@@ -1,5 +1,8 @@
+﻿node_modules/
+data/db.json
+.env
 __pycache__/
 *.pyc
-.DS_Store
 Thumbs.db
+.DS_Store
 .railway/

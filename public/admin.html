@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>FC Semey Tickets — админ-панель</title>
+<style>
+  :root { --bg: #0e1220; --panel: #161c2f; --panel2: #1c2440; --line: #2a3556; --ink: #eef1fb; --mute: #98a3c4; --acc: #3b82ff; --ok: #31c48d; --warn: #f5a524; --bad: #ef5b6b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--ink); font: 14px/1.45 "Segoe UI", system-ui, Arial, sans-serif; }
+  button, input, select { font: inherit; color: inherit; }
+  input, select { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; }
+  input:focus, select:focus { outline: 2px solid var(--acc); border-color: transparent; }
+  input[type="checkbox"] { width: 18px; height: 18px; padding: 0; accent-color: var(--acc); }
+  .btn { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
+  .btn:hover { border-color: var(--acc); }
+  .btn.primary { background: var(--acc); border-color: var(--acc); font-weight: 600; }
+  .btn.danger { border-color: #6b2a35; color: #ff9aa6; }
+  .btn.sm { padding: 4px 10px; font-size: 13px; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .hidden { display: none !important; }
+
+  #login { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  #login form { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 28px; width: min(380px, 100%); }
+  #login h1 { margin: 0 0 4px; font-size: 22px; }
+  #login p { color: var(--mute); margin: 0 0 18px; }
+  #login .err { color: var(--bad); min-height: 20px; margin: 8px 0; }
+
+  header.bar { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 5; }
+  header.bar b { font-size: 17px; }
+  header.bar .sp { flex: 1; }
+  header.bar a { color: var(--mute); text-decoration: none; }
+  header.bar a:hover { color: var(--ink); }
+
+  .layout { display: grid; grid-template-columns: 320px 1fr; min-height: calc(100vh - 56px); }
+  aside { border-right: 1px solid var(--line); padding: 16px; background: var(--panel); }
+  aside .top { display: flex; gap: 8px; margin-bottom: 14px; }
+  .mcard { padding: 12px; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 10px; cursor: pointer; background: var(--panel2); }
+  .mcard:hover { border-color: var(--acc); }
+  .mcard.active { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc) inset; }
+  .mcard .t { font-weight: 600; }
+  .mcard .s { color: var(--mute); font-size: 13px; margin-top: 4px; }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; margin-left: 6px; border: 1px solid; vertical-align: 1px; }
+  .chip.on_sale { color: var(--ok); border-color: var(--ok); }
+  .chip.draft { color: var(--mute); border-color: var(--mute); }
+  .chip.closed { color: var(--warn); border-color: var(--warn); }
+
+  main { padding: 20px 24px 60px; min-width: 0; }
+  .head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .head h2 { margin: 0; font-size: 20px; flex: 1; min-width: 200px; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+  .tab { padding: 9px 16px; cursor: pointer; border: 0; background: none; color: var(--mute); border-bottom: 2px solid transparent; }
+  .tab.active { color: var(--ink); border-bottom-color: var(--acc); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .stat .v { font-size: 22px; font-weight: 700; }
+  .stat .l { color: var(--mute); font-size: 13px; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; max-width: 900px; }
+  label.f { display: block; }
+  label.f > span { display: block; color: var(--mute); margin-bottom: 4px; font-size: 13px; }
+  .hint { color: var(--mute); font-size: 13px; margin-top: 4px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 18px; }
+  .card h3 { margin: 0 0 12px; font-size: 16px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { color: var(--mute); font-weight: 500; font-size: 13px; position: sticky; top: 56px; background: var(--panel); }
+  td input[type="number"], td input[type="text"] { width: 130px; padding: 5px 8px; }
+  tr.off td { opacity: .55; }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .tools input, .tools select { width: auto; }
+  .savebar { position: sticky; bottom: 0; background: var(--panel); border-top: 1px solid var(--line); padding: 10px 24px; margin: 20px -24px -60px; display: flex; gap: 12px; align-items: center; }
+  .savebar .msg { color: var(--mute); flex: 1; }
+  .savebar .msg.dirty { color: var(--warn); }
+  #toast { position: fixed; bottom: 70px; left: 50%; transform: translateX(-50%); background: #0b0f1c; border: 1px solid var(--line); padding: 10px 18px; border-radius: 999px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 9; }
+  #toast.show { opacity: 1; }
+  #toast.err { border-color: var(--bad); color: #ffb3bb; }
+  @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } aside { border-right: 0; border-bottom: 1px solid var(--line); } th { top: 0; } }
+</style>
+</head>
+<body>
+<section id="login" class="hidden">
+  <form id="loginForm">
+    <h1>FC Semey Tickets</h1>
+    <p>Вход в админ-панель</p>
+    <input id="pw" type="password" placeholder="Пароль" autocomplete="current-password" required>
+    <div class="err" id="loginErr"></div>
+    <button class="btn primary" style="width:100%">Войти</button>
+  </form>
+</section>
+
+<div id="app" class="hidden">
+  <header class="bar">
+    <b>FC Semey Tickets · админ-панель</b>
+    <span class="sp"></span>
+    <a href="/" target="_blank" rel="noopener">Открыть сайт ↗</a>
+    <button class="btn sm" id="logout">Выйти</button>
+  </header>
+  <div class="layout">
+    <aside>
+      <div class="top">
+        <button class="btn primary" id="newMatch">+ Новый матч</button>
+        <button class="btn" id="copyMatch" title="Скопировать выбранный матч вместе с ценами">Копия</button>
+      </div>
+      <div id="list"></div>
+    </aside>
+    <main id="main"></main>
+  </div>
+</div>
+<div id="toast"></div>
+<script src="admin.js" defer></script>
+</body>
+</html>
