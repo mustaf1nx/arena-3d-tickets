@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Билет · FC Semey Tickets</title>
+<link rel="icon" href="/logo-192.png">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; font-family: "Segoe UI", system-ui, Arial, sans-serif; color: #fff; background: radial-gradient(circle at 50% -10%, #1c2a6b 0%, #080b1c 60%); display: flex; flex-direction: column; align-items: center; padding: 24px 16px 40px; }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; font-weight: 700; letter-spacing: .02em; }
+  header img { width: 40px; height: 40px; border-radius: 50%; }
+  .card { width: 100%; max-width: 420px; background: rgba(14,19,46,.92); border: 1px solid rgba(240,193,121,.55); border-radius: 22px; padding: 22px 22px 18px; box-shadow: 0 20px 60px rgba(0,0,0,.45); }
+  .ticket-top { border-bottom: 1px dashed rgba(255,255,255,.25); padding-bottom: 14px; margin-bottom: 14px; }
+  h1 { font-size: 20px; margin: 0 0 6px; line-height: 1.25; }
+  .meta { font-size: 14px; opacity: .85; line-height: 1.5; }
+  .label { font-size: 22px; font-weight: 700; color: #f0c179; margin: 10px 0 2px; }
+  .qr { display: block; width: 100%; max-width: 300px; aspect-ratio: 1; margin: 16px auto 8px; border-radius: 14px; background: #fff; padding: 10px; }
+  .code { text-align: center; font-family: ui-monospace, Consolas, monospace; font-size: 17px; letter-spacing: .08em; margin-bottom: 14px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; padding: 6px 0; border-top: 1px solid rgba(255,255,255,.1); }
+  .row span:first-child { opacity: .7; }
+  .status { margin: 14px 0 0; padding: 12px 14px; border-radius: 14px; font-size: 15px; font-weight: 600; text-align: center; }
+  .status.valid { background: rgba(135,206,230,.16); border: 1px solid rgba(135,206,230,.6); color: #bfeaf7; }
+  .status.used, .status.cancelled, .status.invalid { background: rgba(255,120,120,.14); border: 1px solid rgba(255,120,120,.6); color: #ffb8b8; }
+  .hint { font-size: 13px; opacity: .7; text-align: center; margin: 14px 0 0; line-height: 1.45; }
+  .actions { display: flex; justify-content: center; margin-top: 16px; }
+  button { font: inherit; font-size: 14px; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.28); border-radius: 999px; padding: 8px 18px; cursor: pointer; }
+  @media print { body { background: #fff; color: #000; } .card { box-shadow: none; border-color: #999; background: #fff; color: #000; } .actions, .hint { display: none; } .label { color: #000; } .status.valid { background: #eef; color: #000; border-color: #999; } }
+</style>
+</head>
+<body>
+<header><img src="/logo-192.png" alt=""><span>FC Semey Tickets</span></header>
+<main class="card" id="card"><p class="meta" id="loading">Загружаем билет…</p></main>
+<script>
+(() => {
+  const card = document.getElementById("card");
+  const code = decodeURIComponent(location.pathname.split("/").filter(Boolean).pop() || "");
+  const when = iso => new Date(iso).toLocaleString("ru-RU", { timeZone: "Asia/Almaty", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+  const time = iso => new Date(iso).toLocaleTimeString("ru-RU", { timeZone: "Asia/Almaty", hour: "2-digit", minute: "2-digit" });
+  const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; for (const k of kids) if (k != null) e.append(k instanceof Node ? k : String(k)); return e; };
+  const pretty = c => c.replace(/(.{4})(?=.)/g, "$1-");
+  const STATUS = {
+    valid: ["valid", "Действителен. Покажите QR-код на входе."],
+    used: ["used", "Билет уже использован"],
+    cancelled: ["cancelled", "Заказ отменён, вход по этому билету закрыт"],
+  };
+
+  function notFound() {
+    card.replaceChildren(el("h1", null, "Билет не найден"), el("p", "meta", "Проверьте ссылку или обратитесь в службу поддержки клуба."));
+  }
+
+  function render(t) {
+    const m = t.match || {};
+    const [cls, text] = STATUS[t.status] || STATUS.valid;
+    const usedText = t.status === "used" && t.usedAt ? `Вход был в ${time(t.usedAt)}${t.usedBy ? ", " + t.usedBy : ""}` : text;
+    const img = el("img", "qr");
+    img.src = `/api/tickets/${encodeURIComponent(t.code)}/qr.png`;
+    img.alt = "QR-код билета";
+    const top = el("div", "ticket-top",
+      el("h1", null, m.title || "Матч"),
+      el("div", "meta", [m.startsAt ? when(m.startsAt) : "", m.venue].filter(Boolean).join(" · ")),
+      el("div", "label", t.label));
+    const row = (k, v) => { const r = el("div", "row"); r.append(el("span", null, k), el("span", null, v || "")); return r; };
+    const btn = el("button", null, "Печать билета");
+    btn.type = "button";
+    btn.addEventListener("click", () => window.print());
+    card.replaceChildren(top, img, el("div", "code", pretty(t.code)),
+      row("Покупатель", t.holder), row("Заказ", t.orderId),
+      el("div", "status " + cls, usedText),
+      el("p", "hint", "Каждый билет проходит на вход один раз. Сохраните эту страницу или скриншот."),
+      el("div", "actions", btn));
+  }
+
+  if (!code) return notFound();
+  fetch(`/api/tickets/${encodeURIComponent(code)}`, { cache: "no-store" })
+    .then(r => (r.ok ? r.json() : null))
+    .then(t => (t ? render(t) : notFound()))
+    .catch(() => card.replaceChildren(el("p", "meta", "Не удалось загрузить билет. Обновите страницу.")));
+})();
+</script>
+</body>
+</html>

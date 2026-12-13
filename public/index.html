@@ -1654,8 +1654,20 @@ function openCheckout() {
         <h2>Заказ оформлен (демо)</h2>
         <p>Номер заказа: <b>${res.orderId}</b></p>
         <div class="summary">${[...res.seats.map(s => `${s.sector} · ряд ${s.row} · место ${s.seat} — ${fmt(s.price)}`), ...(res.vip || []).map(vipLine)].join("<br>")}<br><b>Итого: ${fmt(res.total)}</b></div>
+        <div class="summary" id="ticketLinks" style="margin-top:10px"></div>
         <p style="font-size:13px;opacity:.7">Оплата в этой версии демонстрационная: деньги не списываются.</p>
         <div class="actions"><button class="btn primary" id="fdone">Готово</button></div>`;
+      const tl = $("ticketLinks");
+      const head = document.createElement("div");
+      head.textContent = res.emailTo ? `Билеты отправим на ${res.emailTo}. Сохраните ссылки ниже на случай, если письмо задержится:` : "Откройте билеты по ссылкам и сохраните их. По QR-коду пройдёте на вход:";
+      tl.append(head);
+      for (const t of res.tickets || []) {
+        const a = document.createElement("a");
+        a.href = t.url; a.target = "_blank"; a.rel = "noopener";
+        a.textContent = t.label;
+        a.style.cssText = "display:block;color:#bfeaf7;margin-top:4px";
+        tl.append(a);
+      }
       $("fdone").onclick = () => { closeModal(); refreshAll(); updateSeatCard(); };
       refreshAll();
     } catch (err) {

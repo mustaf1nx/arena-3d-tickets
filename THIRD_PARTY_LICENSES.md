@@ -10,3 +10,9 @@
 Лицензионные заголовки внутри файлов сохранены.
 
 - Oswald (public/fonts/Oswald.ttf) — шрифт бортов, лицензия SIL Open Font License 1.1 (https://openfontlicense.org), авторы The Oswald Project Authors.
+
+## Билеты
+
+- jsQR (public/vendor/jsqr.js) — распознавание QR-кодов в сканере на входе, версия 1.4.0, лицензия Apache-2.0 (https://github.com/cozmo/jsQR).
+- qrcode — генерация QR-кодов на сервере, версия 1.5.4, лицензия MIT (https://github.com/soldair/node-qrcode).
+- nodemailer — отправка писем с билетами, версия 10.x, лицензия MIT-0 (https://nodemailer.com).

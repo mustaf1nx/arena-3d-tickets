@@ -5,19 +5,26 @@ const store = require("./lib/store");
 const L = require("./lib/logic");
 const B = require("./lib/boards");
 const VI = require("./lib/vipinfo");
+const T = require("./lib/tickets");
+const MAIL = require("./lib/mailer");
+const QRCode = require("qrcode");
 
 const PORT = Number(process.env.PORT) || 3000;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
+const STAFF_PASSWORD = process.env.STAFF_PASSWORD || "";   // вход для сотрудников на входе (только сканер)
+let TICKET_SECRET = process.env.TICKET_SECRET || "";     // ключ подписи кодов билетов; без него берётся из базы и не меняется
 let SESSION_SECRET = process.env.SESSION_SECRET;
 if (!SESSION_SECRET) {
   SESSION_SECRET = crypto.randomBytes(32).toString("hex");
   console.warn("SESSION_SECRET не задан: сессии админа сбросятся при перезапуске");
 }
 if (!ADMIN_PASSWORD) console.warn("ADMIN_PASSWORD не задан: вход в админ-панель отключён");
+if (!STAFF_PASSWORD) console.warn("STAFF_PASSWORD не задан: сканер на входе отключён");
 
 let state = { matches: [], orders: [], boards: B.defaultBoards(), vipInfo: VI.defaultInfo() };
 const mediaIds = new Map();   // id картинки -> время загрузки
 const mediaHas = id => mediaIds.has(id);
+const ticketIndex = new Map();     // код билета -> заказ
 const soldByMatch = new Map();   // matchId -> Set(индексы мест из оплаченных, не отменённых заказов)
 
 const vipSold = new Map();         // matchId -> Map(ложа -> Set(номера мест))
@@ -31,8 +38,9 @@ function addVipSold(matchId, box, nos) {
 const vipSoldSet = (matchId, box) => { const mm = vipSold.get(matchId); return (mm && mm.get(box)) || new Set(); };
 
 function rebuildIndex() {
-  soldByMatch.clear(); vipSold.clear();
+  soldByMatch.clear(); vipSold.clear(); ticketIndex.clear();
   for (const o of state.orders) {
+    for (const tk of o.tickets || []) ticketIndex.set(tk.code, o);
     if (o.status === "cancelled") continue;
     let set = soldByMatch.get(o.matchId);
     if (!set) soldByMatch.set(o.matchId, set = new Set());
@@ -51,6 +59,7 @@ function publicVip(m) {
 const realSold = id => soldByMatch.get(id) || new Set();
 const findMatch = id => state.matches.find(m => m.id === id);
 const mediaUrl = id => (id ? "/media/" + id : null);
+const publicBase = req => (process.env.PUBLIC_URL ? process.env.PUBLIC_URL.replace(/\/+$/, "") : `${req.protocol}://${req.get("host")}`);
 const publicInfo = m => ({ id: m.id, title: m.title, home: m.home, away: m.away, venue: m.venue, startsAt: m.startsAt, status: m.status,
   awayLogo: mediaUrl(m.awayLogo), cubeImage: mediaUrl(m.cubeImage), cubeInfo: m.cubeInfo !== false });
 
@@ -102,12 +111,13 @@ function cookieOf(req, name) {
   }
   return "";
 }
-function passwordOk(input) {
-  if (!ADMIN_PASSWORD || typeof input !== "string") return false;
+function sameSecret(input, expected) {
+  if (!expected || typeof input !== "string") return false;
   const a = crypto.createHash("sha256").update(input).digest();
-  const b = crypto.createHash("sha256").update(ADMIN_PASSWORD).digest();
+  const b = crypto.createHash("sha256").update(expected).digest();
   return crypto.timingSafeEqual(a, b);
 }
+const passwordOk = input => sameSecret(input, ADMIN_PASSWORD);
 
 // ---------- ограничение частоты ----------
 const hits = new Map();
@@ -239,7 +249,9 @@ app.post("/api/matches/:id/orders", limiter("order", Number(process.env.ORDER_RA
     matchId: m.id, seats, vip: vipItems, total,
     name, phone, email, status: "paid", payment: "demo", createdAt: new Date().toISOString(),
   };
+  order.tickets = T.issueTickets(order, TICKET_SECRET);
   state.orders.push(order);
+  order.tickets.forEach(tk => ticketIndex.set(tk.code, order));
   let set = soldByMatch.get(m.id);
   if (!set) soldByMatch.set(m.id, set = new Set());
   ids.forEach(i => set.add(i));
@@ -251,10 +263,80 @@ app.post("/api/matches/:id/orders", limiter("order", Number(process.env.ORDER_RA
     console.error("order save failed:", err.message);
     return res.status(503).json({ error: "storage_unavailable" });
   }
-  res.status(201).json({ orderId: order.id, total: order.total, seats, vip: vipItems });
+  const base = publicBase(req);
+  res.status(201).json({ orderId: order.id, total: order.total, seats, vip: vipItems, emailTo: email || null,
+    tickets: order.tickets.map(tk => ({ code: tk.code, label: tk.label, url: `${base}/t/${tk.code}` })) });
+  if (email) deliverTickets(order, m, base);
 });
 
 // ---------- рекламные борты и картинки ----------
+// ---------- билеты: выдача, ссылки, вход ----------
+async function deliverTickets(order, m, base) {
+  let status = "failed";
+  try {
+    status = await MAIL.sendTickets({ to: order.email, orderId: order.id, name: order.name, match: m, tickets: order.tickets, base, pretty: T.pretty });
+  } catch (err) { console.error("письмо с билетами не отправлено:", err.message); }
+  order.delivery = { email: status, at: new Date().toISOString() };
+  try { await store.save(state); } catch (err) { console.error("save delivery:", err.message); }
+}
+function ticketOf(code) {
+  const c = T.verify(code, TICKET_SECRET);
+  const o = c ? ticketIndex.get(c) : null;
+  const tk = o ? o.tickets.find(x => x.code === c) : null;
+  return tk ? { o, t: tk, m: findMatch(o.matchId) || null } : null;
+}
+const ticketStatus = (o, tk) => (o.status === "cancelled" ? "cancelled" : tk.usedAt ? "used" : "valid");
+function ticketView({ o, t: tk, m }) {
+  return {
+    code: tk.code, label: tk.label, status: ticketStatus(o, tk), usedAt: tk.usedAt, usedBy: tk.usedBy, orderId: o.id, holder: o.name,
+    match: m ? { id: m.id, title: m.title, home: m.home, away: m.away, venue: m.venue, startsAt: m.startsAt } : null,
+  };
+}
+app.get("/t/:code", (req, res) => res.sendFile(path.join(__dirname, "public", "ticket.html")));
+app.get("/api/tickets/:code", limiter("ticket", 120, 60e3), (req, res) => {
+  const x = ticketOf(req.params.code);
+  if (!x) return res.status(404).json({ error: "not_found" });
+  res.json(ticketView(x));
+});
+app.get("/api/tickets/:code/qr.png", async (req, res) => {
+  const x = ticketOf(req.params.code);
+  if (!x) return res.status(404).end();
+  const png = await QRCode.toBuffer(`${publicBase(req)}/t/${x.t.code}`, { type: "png", margin: 1, width: 320 });
+  res.set("Content-Type", "image/png");
+  res.send(png);
+});
+
+function requireStaff(req, res, next) {
+  if (!validToken(cookieOf(req, "fc_staff")) && !validToken(cookieOf(req, "fc_admin"))) return res.status(401).json({ error: "unauthorized" });
+  next();
+}
+app.post("/api/staff/login", limiter("staff-login", 8, 10 * 60e3), (req, res) => {
+  if (!STAFF_PASSWORD) return res.status(503).json({ error: "staff_disabled" });
+  if (!sameSecret(req.body && req.body.password, STAFF_PASSWORD)) return res.status(401).json({ error: "bad_password" });
+  const secure = req.secure ? "; Secure" : "";
+  res.set("Set-Cookie", `fc_staff=${encodeURIComponent(makeToken())}; HttpOnly; SameSite=Strict; Path=/api/staff; Max-Age=43200${secure}`);
+  res.json({ ok: true });
+});
+app.get("/api/staff/me", requireStaff, (req, res) => {
+  const matches = state.matches.filter(m => m.status !== "draft").sort((a, b) => a.startsAt.localeCompare(b.startsAt))
+    .map(m => ({ id: m.id, title: m.title, startsAt: m.startsAt, venue: m.venue, status: m.status }));
+  res.json({ ok: true, matches });
+});
+app.post("/api/staff/checkin", requireStaff, limiter("checkin", 600, 60e3), async (req, res) => {
+  const b = req.body || {};
+  const match = findMatch(typeof b.matchId === "string" ? b.matchId : "");
+  if (!match || match.status === "draft") return res.status(400).json({ error: "bad_match" });
+  const gate = typeof b.gate === "string" ? b.gate.trim().slice(0, 30) : "";
+  const x = ticketOf(b.code);
+  if (!x) return res.json({ result: "invalid" });
+  if (x.o.status === "cancelled") return res.json({ result: "cancelled", ticket: ticketView(x) });
+  if (x.t.matchId !== match.id) return res.json({ result: "wrong_match", ticket: ticketView(x) });
+  if (x.t.usedAt) return res.json({ result: "used", ticket: ticketView(x) });
+  x.t.usedAt = new Date().toISOString(); x.t.usedBy = gate || "вход";
+  if (!await persist(res, null, () => { x.t.usedAt = null; x.t.usedBy = null; })) return;
+  res.json({ result: "ok", ticket: ticketView(x) });
+});
+
 const MIMES = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" };
 function sniffImage(b) {
   if (b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return "png";
@@ -368,12 +450,13 @@ admin.delete("/matches/:id", async (req, res) => {
   state.matches.splice(idx, 1);
   state.orders = state.orders.filter(o => o.matchId !== m.id);
   if (!await persist(res, null, () => { state.matches.splice(idx, 0, m); state.orders.push(...removedOrders); })) return;
+  rebuildIndex();
   gcMedia();
   res.json({ ok: true });
 });
 
 const labelOrder = o => ({ ...o, seatsText: [...o.seats.map(s => `${s.sector}·${s.row}·${s.seat}`),
-  ...(o.vip || []).map(v => (v.whole ? `${v.box} целиком` : `${v.box}·места ${v.seats.join(",")}`))].join(", ") });
+  ...(o.vip || []).map(v => (v.whole ? `${v.box} целиком` : `${v.box}·места ${v.seats.join(",")}`))].join(", "), ticketsTotal: (o.tickets || []).length, ticketsUsed: (o.tickets || []).filter(tk => tk.usedAt).length });
 admin.get("/orders", (req, res) => {
   const mid = typeof req.query.matchId === "string" ? req.query.matchId : null;
   const list = state.orders.filter(o => !mid || o.matchId === mid).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 500);
@@ -389,6 +472,15 @@ admin.post("/orders/:id/cancel", async (req, res) => {
   rebuildIndex();
   if (!await persist(res, null, () => { o.status = "paid"; delete o.cancelledAt; })) return;
   res.json(labelOrder(o));
+});
+
+admin.post("/tickets/:code/reset", async (req, res) => {
+  const x = ticketOf(req.params.code);
+  if (!x) return res.status(404).json({ error: "not_found" });
+  const prev = { usedAt: x.t.usedAt, usedBy: x.t.usedBy };
+  x.t.usedAt = null; x.t.usedBy = null;
+  if (!await persist(res, null, () => Object.assign(x.t, prev))) return;
+  res.json(ticketView(x));
 });
 
 const csvCell = v => {
@@ -466,6 +558,14 @@ async function main() {
     console.log("создан демо-матч");
   }
   if (!state.boards || !Array.isArray(state.boards.slides)) { state.boards = B.defaultBoards(); await store.save(state); }
+  if (!TICKET_SECRET) {
+    if (!state.ticketSecret) { state.ticketSecret = crypto.randomBytes(32).toString("hex"); await store.save(state); }
+    TICKET_SECRET = state.ticketSecret;
+  }
+  if (state.orders.some(o => !o.tickets)) {
+    for (const o of state.orders) if (!o.tickets) o.tickets = T.issueTickets(o, TICKET_SECRET);
+    await store.save(state);
+  }
   if (!state.vipInfo) { state.vipInfo = VI.defaultInfo(); await store.save(state); }
   for (const m of state.matches) {
     if (m.awayLogo === undefined) m.awayLogo = null;

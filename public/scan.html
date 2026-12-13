@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Сканер входа · FC Semey Tickets</title>
+<link rel="icon" href="/logo-192.png">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; font-family: "Segoe UI", system-ui, Arial, sans-serif; color: #fff; background: #080b1c; padding: 14px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  header .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; }
+  header img { width: 34px; height: 34px; border-radius: 50%; }
+  .panel { background: rgba(14,19,46,.92); border: 1px solid rgba(255,255,255,.14); border-radius: 18px; padding: 14px; margin-bottom: 12px; }
+  label { display: block; font-size: 13px; opacity: .8; margin: 8px 0 4px; }
+  input, select { width: 100%; font: inherit; font-size: 16px; color: #fff; background: #151b3d; border: 1px solid rgba(255,255,255,.22); border-radius: 12px; padding: 11px 12px; }
+  button { font: inherit; font-size: 15px; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.28); border-radius: 999px; padding: 10px 18px; cursor: pointer; }
+  button.primary { background: linear-gradient(180deg, #a9e4f5, #5fb9da); color: #0c1230; border: 0; font-weight: 700; }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > * { flex: 1; }
+  .row > button { flex: 0 0 auto; }
+  video { width: 100%; max-height: 52vh; object-fit: cover; border-radius: 14px; background: #000; display: block; }
+  .hidden { display: none !important; }
+  .count { font-size: 14px; opacity: .8; }
+  #result { border-radius: 18px; padding: 18px 16px; text-align: center; min-height: 120px; border: 2px solid transparent; }
+  #result .big { font-size: 26px; font-weight: 800; letter-spacing: .02em; }
+  #result .sub { font-size: 16px; margin-top: 8px; line-height: 1.4; }
+  #result .info { font-size: 14px; margin-top: 8px; opacity: .9; line-height: 1.4; }
+  #result.idle { background: rgba(255,255,255,.04); border-color: rgba(255,255,255,.12); opacity: .75; }
+  #result.ok { background: rgba(60,200,120,.2); border-color: #3cc878; color: #c8ffd9; }
+  #result.warn { background: rgba(240,193,121,.2); border-color: #f0c179; color: #ffe7bd; }
+  #result.bad { background: rgba(255,90,90,.2); border-color: #ff5a5a; color: #ffd0d0; }
+  .msg { font-size: 14px; color: #ffb8b8; min-height: 18px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="/logo-192.png" alt=""><span>Сканер входа</span></div>
+  <span class="count" id="count"></span>
+</header>
+
+<section class="panel hidden" id="loginBox">
+  <label for="password">Пароль сотрудника</label>
+  <div class="row"><input id="password" type="password" autocomplete="current-password"><button class="primary" id="loginBtn" type="button">Войти</button></div>
+  <div class="msg" id="loginMsg"></div>
+</section>
+
+<section class="hidden" id="scanBox">
+  <div class="panel">
+    <label for="match">Матч</label>
+    <select id="match"></select>
+    <label for="gate">Вход (например «Вход 1»)</label>
+    <input id="gate" maxlength="30" autocomplete="off">
+  </div>
+
+  <div class="panel">
+    <video id="video" playsinline muted class="hidden"></video>
+    <canvas id="canvas" class="hidden"></canvas>
+    <div class="row" style="margin-top:10px">
+      <button class="primary" id="camBtn" type="button">Включить камеру</button>
+    </div>
+    <label for="manual">Или введите код билета</label>
+    <div class="row">
+      <input id="manual" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX">
+      <button id="manualBtn" type="button">Проверить</button>
+    </div>
+  </div>
+
+  <div id="result" class="idle">
+    <div class="big">Наведите камеру на QR</div>
+    <div class="sub">Результат проверки появится здесь</div>
+  </div>
+</section>
+
+<script src="/vendor/jsqr.js"></script>
+<script src="/scan.js" defer></script>
+</body>
+</html>

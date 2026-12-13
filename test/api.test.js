@@ -23,7 +23,7 @@ async function call(method, url, body, opts = {}) {
 test.before(async () => {
   fs.rmSync(DATA, { force: true });
   proc = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {
-    env: { ...process.env, PORT: String(PORT), DATA_FILE: DATA, MEDIA_DIR: MEDIA, ORDER_RATE_LIMIT: "1000", ADMIN_PASSWORD: "pw-for-tests", SESSION_SECRET: "test-secret", DATABASE_URL: "" },
+    env: { ...process.env, PORT: String(PORT), DATA_FILE: DATA, MEDIA_DIR: MEDIA, ORDER_RATE_LIMIT: "1000", ADMIN_PASSWORD: "pw-for-tests", STAFF_PASSWORD: "staff-pw-tests", SESSION_SECRET: "test-secret", DATABASE_URL: "", SMTP_URL: "" },
     stdio: "ignore",
   });
   for (let i = 0; i < 50; i++) {
@@ -335,4 +335,117 @@ test("статика: админка отдаётся, серверные фай
   for (const f of ["/server.js", "/package.json", "/lib/store.js", "/data/db.json", "/.env"]) {
     assert.equal((await call("GET", f, null, { cookie: false })).status, 404, f);
   }
+});
+
+// ---------- билеты и вход ----------
+const freshSeats = async n => {
+  const st = (await call("GET", `/api/matches/${matchId}/state`, null, { cookie: false })).json;
+  const sold = new Set(st.sold), closed = new Set(st.closedSectors), out = [];
+  for (const s of require("../lib/logic").SEATS) if (!s.flag && !sold.has(s.i) && !closed.has(s.sector) && out.length < n) out.push(s.i);
+  return out;
+};
+let staffCookie = "", ticketOrder = null;
+const chk = (code, extra = {}) => call("POST", "/api/staff/checkin", { code, matchId, gate: "Вход 1", ...extra }, { cookie: false, headers: { Cookie: staffCookie } });
+const flipLast = code => code.slice(0, 15) + (code[15] === "A" ? "B" : "A");
+
+test("билеты: на каждое место свой билет, страница и QR открываются без входа", async () => {
+  const r = await order(await freshSeats(2));
+  assert.equal(r.status, 201);
+  assert.equal(r.json.tickets.length, 2);
+  ticketOrder = { orderId: r.json.orderId, tickets: r.json.tickets };
+  const [a] = r.json.tickets;
+  assert.match(a.code, /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{16}$/);
+  assert.ok(a.url.endsWith(`/t/${a.code}`));
+  assert.match(a.label, /^Сектор .+ · ряд \d+ · место \d+$/);
+  const info = await call("GET", `/api/tickets/${a.code}`, null, { cookie: false });
+  assert.equal(info.status, 200);
+  assert.equal(info.json.status, "valid");
+  assert.equal(info.json.match.id, matchId);
+  assert.equal(info.json.holder, "Иван Петров");
+  assert.equal(info.json.phone, undefined, "телефон покупателя не отдаётся");
+  const qr = await call("GET", `/api/tickets/${a.code}/qr.png`, null, { cookie: false });
+  assert.equal(qr.status, 200);
+  assert.match(qr.headers.get("content-type"), /image\/png/);
+  const page = await call("GET", `/t/${a.code}`, null, { cookie: false });
+  assert.equal(page.status, 200);
+  assert.match(page.text, /Печать билета/);
+});
+
+test("билеты: подделанный и чужой код не находится", async () => {
+  const [a] = ticketOrder.tickets;
+  assert.equal((await call("GET", `/api/tickets/${flipLast(a.code)}`, null, { cookie: false })).status, 404);
+  assert.equal((await call("GET", "/api/tickets/ABCDEFGHJKLMNPQR", null, { cookie: false })).status, 404);
+  assert.equal((await call("GET", "/api/tickets/%20%20", null, { cookie: false })).status, 404);
+});
+
+test("сканер: отдельный пароль, без входа проверка закрыта, пароль админа не подходит", async () => {
+  assert.equal((await call("POST", "/api/staff/login", { password: "pw-for-tests" }, { cookie: false })).status, 401);
+  assert.equal((await call("GET", "/api/staff/me", null, { cookie: false })).status, 401);
+  assert.equal((await call("POST", "/api/staff/checkin", { code: "x" }, { cookie: false })).status, 401);
+  const ok = await call("POST", "/api/staff/login", { password: "staff-pw-tests" }, { cookie: false });
+  assert.equal(ok.status, 200);
+  const set = ok.headers.get("set-cookie");
+  assert.match(set, /HttpOnly/);
+  assert.match(set, /Path=\/api\/staff/);
+  staffCookie = set.split(";")[0];
+  const me = await call("GET", "/api/staff/me", null, { cookie: false, headers: { Cookie: staffCookie } });
+  assert.equal(me.status, 200);
+  assert.ok(me.json.matches.some(m => m.id === matchId));
+});
+
+test("сканер: первый вход проходит, повтор отклоняется, подделка не проходит, ввод в другом виде принимается", async () => {
+  const [a, b] = ticketOrder.tickets;
+  const first = await chk(a.code);
+  assert.equal(first.json.result, "ok");
+  assert.equal(first.json.ticket.usedBy, "Вход 1");
+  assert.equal(first.json.ticket.status, "used");
+  const again = await chk(a.code);
+  assert.equal(again.json.result, "used");
+  assert.ok(again.json.ticket.usedAt);
+  assert.equal((await chk(flipLast(b.code))).json.result, "invalid");
+  const pretty = b.code.replace(/(.{4})(?=.)/g, "$1-").toLowerCase();
+  assert.equal((await chk(pretty)).json.result, "ok");
+  assert.equal((await call("POST", "/api/staff/checkin", { code: a.code, matchId: "m_none" }, { cookie: false, headers: { Cookie: staffCookie } })).status, 400);
+});
+
+test("сканер: отменённый заказ не пропускает по своим билетам", async () => {
+  const o = await order(await freshSeats(1));
+  assert.equal(o.status, 201);
+  const code = o.json.tickets[0].code;
+  assert.equal((await call("POST", `/api/admin/orders/${o.json.orderId}/cancel`, {})).status, 200);
+  assert.equal((await chk(code)).json.result, "cancelled");
+  assert.equal((await call("GET", `/api/tickets/${code}`, null, { cookie: false })).json.status, "cancelled");
+});
+
+test("админ: сброс входа возвращает билет в действие, в списке заказов видны входы", async () => {
+  const [a] = ticketOrder.tickets;
+  const r = await call("POST", `/api/admin/tickets/${a.code}/reset`, {});
+  assert.equal(r.status, 200);
+  assert.equal(r.json.status, "valid");
+  assert.equal((await call("POST", `/api/admin/tickets/${a.code}/reset`, {}, { cookie: false })).status, 401);
+  assert.equal((await chk(a.code)).json.result, "ok");
+  const list = await call("GET", `/api/admin/orders?matchId=${matchId}`);
+  const mine = list.json.orders.find(x => x.id === ticketOrder.orderId);
+  assert.equal(mine.ticketsTotal, 2);
+  assert.equal(mine.ticketsUsed, 2);
+});
+
+test("письмо с билетами: без SMTP статус «skipped», ссылки всё равно выданы", async () => {
+  const o = await order(await freshSeats(1), { email: "buyer@example.com" });
+  assert.equal(o.status, 201);
+  assert.equal(o.json.emailTo, "buyer@example.com");
+  await new Promise(r => setTimeout(r, 200));
+  const mine = (await call("GET", `/api/admin/orders?matchId=${matchId}`)).json.orders.find(x => x.id === o.json.orderId);
+  assert.equal(mine.delivery.email, "skipped");
+});
+
+test("вход: второй матч, билет на чужой матч не проходит", async () => {
+  const c = await call("POST", "/api/admin/matches", { copyFrom: matchId, status: "on_sale" });
+  assert.equal(c.status, 201);
+  const other = c.json.id;
+  const [, b] = ticketOrder.tickets;
+  const r = await call("POST", "/api/staff/checkin", { code: b.code, matchId: other }, { cookie: false, headers: { Cookie: staffCookie } });
+  assert.equal(r.json.result, "wrong_match");
+  assert.equal(r.json.ticket.match.id, matchId);
+  assert.equal((await call("DELETE", `/api/admin/matches/${other}`)).status, 200);
 });

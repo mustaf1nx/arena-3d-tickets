@@ -417,6 +417,20 @@
   }
 
   // ---------- вкладка «Заказы» ----------
+  function ticketCell(o) {
+    const tickets = o.tickets || [];
+    if (!tickets.length) return "—";
+    return h("details", {},
+      h("summary", {}, `${o.ticketsUsed} из ${o.ticketsTotal} прошли на вход`),
+      ...tickets.map(tk => h("div", { class: "hint", style: "margin:8px 0" },
+        h("a", { href: `/t/${tk.code}`, target: "_blank", rel: "noopener", style: "color:#87cee6" }, tk.label), h("br"),
+        tk.usedAt ? `Вход ${fmtDT(tk.usedAt)}${tk.usedBy ? " · " + tk.usedBy : ""} ` : "Ещё не проходил ",
+        tk.usedAt ? h("button", { class: "btn sm", onclick: async () => {
+          if (!confirm("Сбросить вход по этому билету? Билет снова станет действительным.")) return;
+          try { await api(`/api/admin/tickets/${tk.code}/reset`, { method: "POST", body: "{}" }); toast("Вход сброшен"); render(); }
+          catch (e) { toast(errText(e), true); }
+        } }, "Сбросить") : null)));
+  }
   function ordersTab() {
     const box = h("div", { class: "card" }, h("h3", {}, "Заказы"), h("p", { class: "hint" }, "Загрузка…"));
     api(`/api/admin/orders?matchId=${encodeURIComponent(current)}`).then(({ orders }) => {
@@ -427,14 +441,14 @@
       for (const o of orders) {
         body.append(h("tr", { class: o.status === "cancelled" ? "off" : "" },
           h("td", {}, h("b", {}, o.id)), h("td", {}, fmtDT(o.createdAt)), h("td", {}, o.name), h("td", {}, o.phone, o.email ? h("div", { class: "hint" }, o.email) : null),
-          h("td", {}, o.seatsText), h("td", {}, money(o.total)), h("td", {}, o.status === "cancelled" ? "Отменён" : "Оплачен (демо)"),
+          h("td", {}, o.seatsText), h("td", {}, money(o.total)), h("td", {}, o.status === "cancelled" ? "Отменён" : "Оплачен (демо)"), h("td", {}, ticketCell(o)),
           h("td", {}, o.status === "cancelled" ? null : h("button", { class: "btn sm danger", onclick: async () => {
             if (!confirm(`Отменить заказ ${o.id}? Места вернутся в продажу.`)) return;
             try { await api(`/api/admin/orders/${o.id}/cancel`, { method: "POST", body: "{}" }); await loadMatches(); renderList(); render(); toast("Заказ отменён, места свободны"); }
             catch (e) { toast(errText(e), true); }
           } }, "Отменить"))));
       }
-      box.append(h("table", {}, h("thead", {}, h("tr", {}, ...["Заказ", "Время", "Покупатель", "Контакты", "Места", "Сумма", "Статус", ""].map(x => h("th", {}, x)))), body));
+      box.append(h("table", {}, h("thead", {}, h("tr", {}, ...["Заказ", "Время", "Покупатель", "Контакты", "Места", "Сумма", "Статус", "Билеты", ""].map(x => h("th", {}, x)))), body));
     }).catch(e => { if (e.message !== "unauthorized") box.replaceChildren(h("p", { class: "hint" }, "Не удалось загрузить заказы")); });
     return box;
   }
