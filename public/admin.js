@@ -79,13 +79,14 @@
       demoFill: m.demoFill, maxSeatsPerOrder: m.maxSeatsPerOrder, closed: new Set(m.closedSectors),
       awayLogo: m.awayLogo || null, cubeImage: m.cubeImage || null, cubeInfo: m.cubeInfo !== false,
       tiers: m.tiers.map(t => ({ ...t })), sectorPrices: { ...m.sectorPrices },
+      vip: JSON.parse(JSON.stringify(m.vip || {})),
     };
   }
   const payload = () => ({
     title: draft.title, home: draft.home, away: draft.away, venue: draft.venue, startsAt: draft.startsAt, status: draft.status,
     demoFill: draft.demoFill, maxSeatsPerOrder: draft.maxSeatsPerOrder, closedSectors: [...draft.closed],
     awayLogo: draft.awayLogo, cubeImage: draft.cubeImage, cubeInfo: draft.cubeInfo,
-    tiers: draft.tiers, sectorPrices: draft.sectorPrices,
+    tiers: draft.tiers, sectorPrices: draft.sectorPrices, vip: draft.vip,
   });
   function markDirty() {
     dirty = true;
@@ -142,10 +143,11 @@
         stat(money(st.revenue), "Выручка"),
         stat(st.orders, "Заказов"),
         st.soldDemo ? stat(st.soldDemo, "Демо-места (условно проданные)") : null),
-      h("div", { class: "tabs" }, ...[["main", "Основное"], ["prices", "Секторы и цены"], ["orders", "Заказы"]].map(([k, label]) =>
+      h("div", { class: "tabs" }, ...[["main", "Основное"], ["prices", "Секторы и цены"], ["vip", "VIP-ложи"], ["orders", "Заказы"]].map(([k, label]) =>
         h("button", { class: "tab" + (tab === k ? " active" : ""), onclick: () => { tab = k; render(); } }, label))));
     if (tab === "main") main.append(mainTab());
     else if (tab === "prices") main.append(pricesTab());
+    else if (tab === "vip") main.append(vipTab());
     else main.append(ordersTab());
     if (tab !== "orders") {
       saveMsg = h("span", { class: "msg" + (dirty ? " dirty" : "") }, dirty ? "Есть несохранённые изменения" : "Все изменения сохранены");
@@ -476,6 +478,39 @@
     render();
     return h("div", { class: "f2" }, h("span", {}, label), box, hint ? h("div", { class: "hint" }, hint) : null);
   }
+  // ---------- вкладка «VIP-ложи» ----------
+  const VIP_MODE = { both: "По местам или целиком", seats: "Только по местам", whole: "Только целиком" };
+  function vipTab() {
+    const sold = matchById(current).stats.bySector || {};
+    const cards = ["VIP 1", "VIP 2", "VIP 3", "VIP 4"].map(name => {
+      const v = draft.vip[name] || (draft.vip[name] = { open: false, seats: 0, mode: "both", seatPrice: 30000, boxPrice: null });
+      const whole = h("div", { class: "hint" });
+      const refreshWhole = () => { whole.textContent = v.boxPrice === null ? `Цена ложи целиком: ${money(v.seatPrice * v.seats)} (места × цена места)` : ""; };
+      const open = h("input", { type: "checkbox", checked: v.open });
+      open.addEventListener("change", () => { v.open = open.checked; markDirty(); });
+      const mode = h("select", {}, ...Object.entries(VIP_MODE).map(([k, l]) => h("option", { value: k }, l)));
+      mode.value = v.mode;
+      mode.addEventListener("change", () => { v.mode = mode.value; markDirty(); });
+      const num = (key, props, nullable) => {
+        const el = h("input", { type: "number", min: 0, ...props, value: v[key] === null ? "" : v[key] });
+        el.addEventListener("input", () => { v[key] = el.value === "" && nullable ? null : Math.round(Number(el.value)); markDirty(); refreshWhole(); });
+        return el;
+      };
+      refreshWhole();
+      const n = sold[name] || 0;
+      return h("div", { class: "card" },
+        h("h3", {}, name, n ? h("span", { class: "hint", style: "margin-left:10px" }, `продано мест: ${n}`) : null),
+        h("label", { class: "checkline" }, open, "Ложа в продаже на этот матч"),
+        h("div", { class: "grid2" },
+          field("Количество мест", num("seats", { max: 40 })),
+          field("Как продаётся", mode),
+          field("Цена одного места, ₸", num("seatPrice", { step: 500 })),
+          field("Цена всей ложи, ₸", num("boxPrice", { step: 1000, placeholder: "авто" }, true), "Пусто — считается как места × цена места. Заполните, чтобы дать скидку на всю ложу.")),
+        whole);
+    });
+    return h("div", {}, h("div", { class: "hint", style: "margin-bottom:10px" }, "Настройки действуют только для этого матча. Если в ложе уже продано хотя бы одно место, целиком её купить нельзя. Уже оформленные заказы при изменении настроек не меняются."), ...cards);
+  }
+
   function designCard() {
     const info = h("input", { type: "checkbox", checked: draft.cubeInfo });
     info.addEventListener("change", () => { draft.cubeInfo = info.checked; markDirty(); });

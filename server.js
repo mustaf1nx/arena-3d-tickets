@@ -19,14 +19,33 @@ const mediaIds = new Map();   // id картинки -> время загруз�
 const mediaHas = id => mediaIds.has(id);
 const soldByMatch = new Map();   // matchId -> Set(индексы мест из оплаченных, не отменённых заказов)
 
+const vipSold = new Map();         // matchId -> Map(ложа -> Set(номера мест))
+function addVipSold(matchId, box, nos) {
+  let mm = vipSold.get(matchId);
+  if (!mm) vipSold.set(matchId, mm = new Map());
+  let set = mm.get(box);
+  if (!set) mm.set(box, set = new Set());
+  nos.forEach(n => set.add(n));
+}
+const vipSoldSet = (matchId, box) => { const mm = vipSold.get(matchId); return (mm && mm.get(box)) || new Set(); };
+
 function rebuildIndex() {
-  soldByMatch.clear();
+  soldByMatch.clear(); vipSold.clear();
   for (const o of state.orders) {
     if (o.status === "cancelled") continue;
     let set = soldByMatch.get(o.matchId);
     if (!set) soldByMatch.set(o.matchId, set = new Set());
     for (const s of o.seats) set.add(s.i);
+    for (const v of o.vip || []) addVipSold(o.matchId, v.box, v.seats);
   }
+}
+function publicVip(m) {
+  const out = {}, def = L.defaultVip();
+  for (const n of L.VIP_NAMES) {
+    const v = (m.vip && m.vip[n]) || def[n];
+    out[n] = { open: v.open && v.seats > 0, seats: v.seats, mode: v.mode, seatPrice: v.seatPrice, boxPrice: L.vipWholePrice(v), sold: [...vipSoldSet(m.id, n)].sort((a, b) => a - b) };
+  }
+  return out;
 }
 const realSold = id => soldByMatch.get(id) || new Set();
 const findMatch = id => state.matches.find(m => m.id === id);
@@ -51,7 +70,15 @@ function matchStats(m) {
   }
   const bySector = {};
   for (const i of soldUnion(m)) { const n = L.SEATS[i].sector; bySector[n] = (bySector[n] || 0) + 1; }
-  return { capacity, soldReal: realSold(m.id).size, soldDemo: L.demoSoldSet(m).size, orders, revenue, bySector };
+  let vipSoldCount = 0;
+  for (const n of L.VIP_NAMES) {
+    const v = m.vip && m.vip[n];
+    if (v && v.open) capacity += v.seats;
+    const c = vipSoldSet(m.id, n).size;
+    vipSoldCount += c;
+    if (c) bySector[n] = c;
+  }
+  return { capacity, soldReal: realSold(m.id).size + vipSoldCount, soldDemo: L.demoSoldSet(m).size, orders, revenue, bySector };
 }
 
 // ---------- сессии админа ----------
@@ -141,6 +168,7 @@ app.get("/api/matches/:id/state", (req, res) => {
     closedSectors: m.closedSectors,
     maxSeatsPerOrder: m.maxSeatsPerOrder,
     sold: [...soldUnion(m)],
+    vip: publicVip(m),
     serverTime: new Date().toISOString(),
   });
 });
@@ -148,7 +176,7 @@ app.get("/api/matches/:id/state", (req, res) => {
 const PHONE_RE = /^\+?\d[\d\s()-]{9,19}$/;
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 
-app.post("/api/matches/:id/orders", limiter("order", 20, 60e3), async (req, res) => {
+app.post("/api/matches/:id/orders", limiter("order", Number(process.env.ORDER_RATE_LIMIT) || 20, 60e3), async (req, res) => {
   const m = findMatch(req.params.id);
   if (!m || m.status === "draft") return res.status(404).json({ error: "not_found" });
   if (m.status !== "on_sale") return res.status(409).json({ error: "sales_closed" });
@@ -160,38 +188,69 @@ app.post("/api/matches/:id/orders", limiter("order", 20, 60e3), async (req, res)
   if (name.length < 2 || name.length > 80) return res.status(400).json({ error: "bad_name" });
   if (!PHONE_RE.test(phone)) return res.status(400).json({ error: "bad_phone" });
   if (email && (email.length > 120 || !EMAIL_RE.test(email))) return res.status(400).json({ error: "bad_email" });
-  const ids = b.seats;
-  if (!Array.isArray(ids) || ids.length < 1 || ids.length > m.maxSeatsPerOrder || !ids.every(i => Number.isInteger(i) && i >= 0 && i < L.SEATS.length) || new Set(ids).size !== ids.length)
+  const ids = Array.isArray(b.seats) ? b.seats : [];
+  const vipReq = Array.isArray(b.vip) ? b.vip : [];
+  if (!ids.every(i => Number.isInteger(i) && i >= 0 && i < L.SEATS.length) || new Set(ids).size !== ids.length || vipReq.length > L.VIP_NAMES.length)
+    return res.status(400).json({ error: "bad_seats" });
+
+  // VIP-ложи: по местам или целиком, по правилам ложи в этом матче
+  const vipItems = [], seenBox = new Set();
+  let vipSeatCount = 0, wholeCount = 0;
+  for (const r of vipReq) {
+    if (!r || !L.VIP_NAMES.includes(r.box) || seenBox.has(r.box)) return res.status(400).json({ error: "bad_vip" });
+    seenBox.add(r.box);
+    const v = m.vip && m.vip[r.box];
+    if (!v || !v.open || v.seats < 1) return res.status(409).json({ error: "not_available", vip: [r.box] });
+    if (r.whole === true) {
+      if (v.mode === "seats") return res.status(409).json({ error: "vip_mode", vip: [r.box] });
+      wholeCount++;
+      vipItems.push({ box: r.box, whole: true, seats: Array.from({ length: v.seats }, (_, k) => k + 1), price: L.vipWholePrice(v) });
+    } else {
+      const nos = r.seats;
+      if (!Array.isArray(nos) || nos.length < 1 || !nos.every(n => Number.isInteger(n) && n >= 1 && n <= v.seats) || new Set(nos).size !== nos.length)
+        return res.status(400).json({ error: "bad_vip" });
+      if (v.mode === "whole") return res.status(409).json({ error: "vip_mode", vip: [r.box] });
+      vipSeatCount += nos.length;
+      vipItems.push({ box: r.box, whole: false, seats: [...nos].sort((x, y) => x - y), price: v.seatPrice * nos.length });
+    }
+  }
+  if (ids.length + vipItems.length < 1 || ids.length + vipSeatCount > m.maxSeatsPerOrder || wholeCount > 2)
     return res.status(400).json({ error: "bad_seats" });
 
   const closed = new Set(m.closedSectors), sold = soldUnion(m);
-  const taken = [], closedSeats = [];
+  const taken = [], closedSeats = [], vipTaken = [];
   for (const i of ids) {
     const s = L.SEATS[i];
     if (closed.has(s.sector) || s.flag) closedSeats.push(i);
     else if (sold.has(i)) taken.push(i);
   }
+  for (const it of vipItems) {
+    const soldBox = vipSoldSet(m.id, it.box);
+    if (it.seats.some(n => soldBox.has(n))) vipTaken.push(it.box);
+  }
   if (closedSeats.length) return res.status(409).json({ error: "not_available", seats: closedSeats });
-  if (taken.length) return res.status(409).json({ error: "seat_taken", seats: taken });
+  if (taken.length || vipTaken.length) return res.status(409).json({ error: "seat_taken", seats: taken, vip: vipTaken });
 
   const seats = ids.map(i => { const s = L.SEATS[i]; return { i, sector: s.sector, row: s.row, seat: s.seat, price: L.seatPrice(m, s) }; });
+  const total = seats.reduce((a, s) => a + s.price, 0) + vipItems.reduce((a, v) => a + v.price, 0);
   const order = {
     id: "FC-" + crypto.randomBytes(4).toString("hex").toUpperCase(),
-    matchId: m.id, seats, total: seats.reduce((a, s) => a + s.price, 0),
+    matchId: m.id, seats, vip: vipItems, total,
     name, phone, email, status: "paid", payment: "demo", createdAt: new Date().toISOString(),
   };
   state.orders.push(order);
   let set = soldByMatch.get(m.id);
   if (!set) soldByMatch.set(m.id, set = new Set());
   ids.forEach(i => set.add(i));
+  vipItems.forEach(v => addVipSold(m.id, v.box, v.seats));
   try {
     await store.save(state);
   } catch (err) {
-    state.orders.pop(); ids.forEach(i => set.delete(i));
+    state.orders.pop(); rebuildIndex();
     console.error("order save failed:", err.message);
     return res.status(503).json({ error: "storage_unavailable" });
   }
-  res.status(201).json({ orderId: order.id, total: order.total, seats });
+  res.status(201).json({ orderId: order.id, total: order.total, seats, vip: vipItems });
 });
 
 // ---------- рекламные борты и картинки ----------
@@ -309,7 +368,8 @@ admin.delete("/matches/:id", async (req, res) => {
   res.json({ ok: true });
 });
 
-const labelOrder = o => ({ ...o, seatsText: o.seats.map(s => `${s.sector}·${s.row}·${s.seat}`).join(", ") });
+const labelOrder = o => ({ ...o, seatsText: [...o.seats.map(s => `${s.sector}·${s.row}·${s.seat}`),
+  ...(o.vip || []).map(v => (v.whole ? `${v.box} целиком` : `${v.box}·места ${v.seats.join(",")}`))].join(", ") });
 admin.get("/orders", (req, res) => {
   const mid = typeof req.query.matchId === "string" ? req.query.matchId : null;
   const list = state.orders.filter(o => !mid || o.matchId === mid).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 500);
@@ -396,6 +456,7 @@ async function main() {
     if (m.awayLogo === undefined) m.awayLogo = null;
     if (m.cubeImage === undefined) m.cubeImage = null;
     if (m.cubeInfo === undefined) m.cubeInfo = true;
+    if (!m.vip) m.vip = L.defaultVip();
   }
   for (const m of await store.listMedia()) mediaIds.set(m.id, m.createdAt);
   rebuildIndex();

@@ -23,7 +23,7 @@ async function call(method, url, body, opts = {}) {
 test.before(async () => {
   fs.rmSync(DATA, { force: true });
   proc = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {
-    env: { ...process.env, PORT: String(PORT), DATA_FILE: DATA, MEDIA_DIR: MEDIA, ADMIN_PASSWORD: "pw-for-tests", SESSION_SECRET: "test-secret", DATABASE_URL: "" },
+    env: { ...process.env, PORT: String(PORT), DATA_FILE: DATA, MEDIA_DIR: MEDIA, ORDER_RATE_LIMIT: "1000", ADMIN_PASSWORD: "pw-for-tests", SESSION_SECRET: "test-secret", DATABASE_URL: "" },
     stdio: "ignore",
   });
   for (let i = 0; i < 50; i++) {
@@ -227,6 +227,78 @@ test("картинка куба и логотип соперника у матч
   const nm = (await call("GET", "/api/boards", null, { cookie: false })).json.nextMatch;
   assert.equal(nm.awayLogo, `/media/${uploadedId}`);
   assert.equal((await call("PUT", `/api/admin/matches/${matchId}`, { cubeImage: null })).status, 200);
+});
+
+const orderVip = (vip, seats = []) => call("POST", `/api/matches/${matchId}/orders`, { seats, vip, name: "Иван Петров", phone: "+7 777 123 45 67" }, { cookie: false });
+const vipState = async () => (await call("GET", `/api/matches/${matchId}/state`, null, { cookie: false })).json.vip;
+
+test("VIP: по умолчанию ложи 2–4 открыты (9, 15, 15 мест), VIP 1 не продаётся", async () => {
+  const v = await vipState();
+  assert.equal(v["VIP 1"].open, false);
+  assert.deepEqual([v["VIP 2"].seats, v["VIP 3"].seats, v["VIP 4"].seats], [9, 15, 15]);
+  assert.ok(v["VIP 2"].open && v["VIP 3"].open && v["VIP 4"].open);
+  assert.equal((await orderVip([{ box: "VIP 1", seats: [1] }])).status, 409);
+  assert.equal((await orderVip([{ box: "VIP 1", whole: true }])).status, 409);
+});
+
+test("VIP: покупка по местам и целиком, повторная продажа и частично проданная ложа", async () => {
+  const bySeats = await orderVip([{ box: "VIP 2", seats: [1, 2] }]);
+  assert.equal(bySeats.status, 201);
+  assert.equal(bySeats.json.total, 60000);
+  const again = await orderVip([{ box: "VIP 2", seats: [2, 3] }]);
+  assert.equal(again.status, 409);
+  assert.deepEqual(again.json.vip, ["VIP 2"]);
+  assert.equal((await orderVip([{ box: "VIP 2", whole: true }])).status, 409, "ложа с проданными местами целиком не продаётся");
+  assert.equal((await orderVip([{ box: "VIP 2", seats: [10] }])).status, 400, "такого места нет");
+  assert.equal((await orderVip([{ box: "VIP 3", seats: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }])).status, 400, "больше лимита мест в заказе");
+  const whole = await orderVip([{ box: "VIP 3", whole: true }]);
+  assert.equal(whole.status, 201);
+  assert.equal(whole.json.total, 450000);
+  const v = await vipState();
+  assert.deepEqual(v["VIP 2"].sold, [1, 2]);
+  assert.equal(v["VIP 3"].sold.length, 15);
+  assert.equal((await orderVip([{ box: "VIP 3", seats: [5] }])).status, 409);
+});
+
+test("VIP: режимы продажи, цены и количество мест меняются из админки", async () => {
+  const bad = [
+    { vip: { "VIP 9": { open: true, seats: 5, mode: "both", seatPrice: 1, boxPrice: null } } },
+    { vip: { "VIP 4": { open: true, seats: 41, mode: "both", seatPrice: 1, boxPrice: null } } },
+    { vip: { "VIP 4": { open: true, seats: 5, mode: "хаос", seatPrice: 1, boxPrice: null } } },
+    { vip: { "VIP 4": { open: true, seats: 5, mode: "both", seatPrice: -5, boxPrice: null } } },
+  ];
+  for (const b of bad) assert.equal((await call("PUT", `/api/admin/matches/${matchId}`, b)).status, 400);
+  const put = await call("PUT", `/api/admin/matches/${matchId}`, { vip: { "VIP 4": { open: true, seats: 12, mode: "whole", seatPrice: 20000, boxPrice: 200000 } } });
+  assert.equal(put.status, 200);
+  const v = await vipState();
+  assert.equal(v["VIP 4"].seats, 12);
+  assert.equal(v["VIP 4"].boxPrice, 200000);
+  assert.equal((await orderVip([{ box: "VIP 4", seats: [1] }])).status, 409, "ложа только целиком");
+  const whole = await orderVip([{ box: "VIP 4", whole: true }]);
+  assert.equal(whole.status, 201);
+  assert.equal(whole.json.total, 200000);
+
+  // VIP 1 открывается и продаётся только по местам
+  await call("PUT", `/api/admin/matches/${matchId}`, { vip: { "VIP 1": { open: true, seats: 6, mode: "seats", seatPrice: 50000, boxPrice: null } } });
+  assert.equal((await orderVip([{ box: "VIP 1", whole: true }])).status, 409);
+  const one = await orderVip([{ box: "VIP 1", seats: [3] }]);
+  assert.equal(one.status, 201);
+  assert.equal(one.json.total, 50000);
+  // ложа закрыта админом — купить нельзя
+  await call("PUT", `/api/admin/matches/${matchId}`, { vip: { "VIP 1": { open: false, seats: 6, mode: "seats", seatPrice: 50000, boxPrice: null } } });
+  assert.equal((await orderVip([{ box: "VIP 1", seats: [4] }])).status, 409);
+});
+
+test("VIP: отмена заказа освобождает ложу, заказ виден в списке и CSV", async () => {
+  const orders = (await call("GET", `/api/admin/orders?matchId=${matchId}`)).json.orders;
+  const o = orders.find(x => (x.vip || []).some(v => v.box === "VIP 3" && v.whole));
+  assert.ok(o);
+  assert.match(o.seatsText, /VIP 3 целиком/);
+  assert.equal((await call("POST", `/api/admin/orders/${o.id}/cancel`, {})).status, 200);
+  assert.equal((await vipState())["VIP 3"].sold.length, 0);
+  assert.equal((await orderVip([{ box: "VIP 3", seats: [1, 2] }])).status, 201);
+  const csv = await call("GET", `/api/admin/orders.csv?matchId=${matchId}`);
+  assert.match(csv.text, /VIP 3·места 1,2/);
 });
 
 test("статика: админка отдаётся, серверные файлы — нет", async () => {

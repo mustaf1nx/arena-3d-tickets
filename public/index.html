@@ -29,6 +29,18 @@
   .btn:disabled { opacity: .45; cursor: default; }
   .btn.sm { padding: 6px 12px; font-size: 13px; }
   .hidden { display: none !important; }
+  .vippanel { position: fixed; right: 24px; top: 215px; z-index: 5; width: min(360px, calc(100vw - 48px)); background: rgba(14,19,46,.95); border: 1px solid rgba(240,193,121,.65); border-radius: 16px; padding: 14px 16px; backdrop-filter: blur(8px); }
+  .vp-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .vp-head b { font-size: 18px; color: #f0c179; }
+  .vp-sub { font-size: 13px; opacity: .85; margin: 6px 0 10px; line-height: 1.4; }
+  .vp-whole { margin-bottom: 8px; }
+  .vp-whole .btn { width: 100%; }
+  .vp-seats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 10px 0; }
+  .vp-seat { height: 38px; border-radius: 10px; border: 1px solid rgba(240,193,121,.65); background: rgba(240,193,121,.12); color: #fff; cursor: pointer; }
+  .vp-seat:hover { background: rgba(240,193,121,.28); }
+  .vp-seat.selected { background: #f0c179; color: #14193a; font-weight: 700; }
+  .vp-seat.sold { background: rgba(255,255,255,.05); border-color: rgba(255,255,255,.15); color: rgba(255,255,255,.35); cursor: not-allowed; text-decoration: line-through; }
+  .vp-note { font-size: 13px; opacity: .8; margin: 8px 0; }
   select.btn { appearance: auto; max-width: 260px; }
   select.btn option { color: #000; }
   .banner { position: fixed; top: 84px; left: 50%; transform: translateX(-50%); z-index: 3; background: rgba(110,78,16,.95); border: 1px solid #f0c179; border-radius: 999px; padding: 8px 18px; font-size: 14px; }
@@ -165,6 +177,14 @@
   <div class="mapwrap" id="map"></div>
 </aside>
 
+<div class="vippanel hidden" id="vipPanel">
+  <div class="vp-head"><b id="vpTitle"></b><button class="btn sm" id="vpClose">Закрыть</button></div>
+  <div class="vp-sub" id="vpSub"></div>
+  <div class="vp-whole" id="vpWholeBox"><button class="btn primary" id="vpWhole"></button></div>
+  <div class="vp-seats" id="vpSeats"></div>
+  <div class="vp-actions"><button class="btn sm" id="vpView">Вид из ложи</button></div>
+</div>
+
 <div class="modal hidden" id="modal"><div class="box" id="modalBody"></div></div>
 <div class="toast" id="toast"></div>
 
@@ -203,7 +223,7 @@ if (!firstMatch) { showFatal("Сейчас нет матчей в продаже
 let MATCH = firstMatch, STATE = null;
 function applyState(d) {
   MATCH = d.match;
-  STATE = { tiers: d.tiers, sectorPrices: d.sectorPrices || {}, closed: new Set(d.closedSectors), sold: new Set(d.sold), max: d.maxSeatsPerOrder };
+  STATE = { tiers: d.tiers, sectorPrices: d.sectorPrices || {}, closed: new Set(d.closedSectors), sold: new Set(d.sold), max: d.maxSeatsPerOrder, vip: d.vip || {} };
 }
 applyState(await api(`/api/matches/${firstMatch.id}/state`));
 let BOARDS = { slides: [], nextMatch: null, clubLogo: "/logo.png" };
@@ -260,7 +280,7 @@ const priceOf = s => {
   for (const tier of STATE.tiers) if (s.row <= tier.maxRow) return tier.price;
   return STATE.tiers[STATE.tiers.length - 1].price;
 };
-const tierName = name => INNER.has(name) ? "Нижний ярус" : "Верхний ярус";
+const tierName = name => String(name).startsWith("VIP") ? "VIP-ложа" : INNER.has(name) ? "Нижний ярус" : "Верхний ярус";
 const STATE_TEXT = { free: "свободно", selected: "выбрано", sold: "продано", blocked: "не продаётся (повтор номера в схеме, уточнить)", closed: "сектор закрыт для продажи" };
 
 function stateOf(s) {
@@ -774,9 +794,11 @@ Object.keys(bySector).forEach(name => {
   labelSprites[name] = sp;
 });
 
-// VIP-ложи со схемы зала: VIP 2, VIP 1, VIP 3 за секторами D2, D4, D6 и VIP 4 за B6 (в таблице мест их нет)
+// VIP-ложи со схемы зала: VIP 2, VIP 1, VIP 3 за секторами D2, D4, D6 и VIP 4 за B6
+const VIP_NAMES = ["VIP 1", "VIP 2", "VIP 3", "VIP 4"];
+const VIP_MAX = 40;
+const vipMeshes = [], vipGlass = {}, VIPBOX = {}, vipSeatPositions = {};
 {
-  const glass = new THREE.MeshStandardMaterial({ color: 0xa9c9ea, transparent: true, opacity: 0.3, roughness: 0.1, metalness: 0.2, side: THREE.DoubleSide, depthWrite: false });
   const edge = new THREE.LineBasicMaterial({ color: 0x20242e });
   const slab = new THREE.MeshStandardMaterial({ color: 0x2a2330, roughness: 0.9 });
   [["VIP 2", "D2"], ["VIP 1", "D4"], ["VIP 3", "D6"], ["VIP 4", "B6"]].forEach(([label, name]) => {
@@ -784,14 +806,17 @@ Object.keys(bySector).forEach(name => {
     const iv = sec.b[R], s0 = Math.min(...iv.map(a => a[0])), s1 = Math.max(...iv.map(a => a[1]));
     const w = s1 - s0, depth = 3.4, height = 3.2, rotY = Math.atan2(-sec.l[1], sec.l[0]);
     const c = W3(sec, tR + depth / 2, (s0 + s1) / 2, hTop + height / 2);
+    const glass = new THREE.MeshStandardMaterial({ color: 0xa9c9ea, transparent: true, opacity: 0.3, roughness: 0.1, metalness: 0.2, side: THREE.DoubleSide, depthWrite: false });
     const g = new THREE.BoxGeometry(w, height, depth);
     const box = new THREE.Mesh(g, glass);
-    box.position.set(c[0], c[1], c[2]); box.rotation.y = rotY;
+    box.position.set(c[0], c[1], c[2]); box.rotation.y = rotY; box.userData.vip = label;
     const lines = new THREE.LineSegments(new THREE.EdgesGeometry(g), edge);
     lines.position.copy(box.position); lines.rotation.copy(box.rotation);
     const floor = new THREE.Mesh(new THREE.BoxGeometry(w, 0.2, depth), slab);
     floor.position.set(c[0], hTop + 0.1, c[2]); floor.rotation.y = rotY;
     scene.add(box, lines, floor);
+    vipMeshes.push(box); vipGlass[label] = glass;
+    VIPBOX[label] = { sec, tR, hTop, s0, s1 };
     const cv = document.createElement("canvas"); cv.width = 192; cv.height = 100;
     const tex = new THREE.CanvasTexture(cv);
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
@@ -802,6 +827,151 @@ Object.keys(bySector).forEach(name => {
     labelSprites[label] = sp;
   });
 }
+const vipOf = name => STATE.vip[name] || { open: false, seats: 0, mode: "both", seatPrice: 0, boxPrice: 0, sold: [] };
+// кресла в ложе: до 8 в ряд, ряды уходят вглубь и чуть вверх
+function computeVipSeats(name, count) {
+  const b = VIPBOX[name], out = [];
+  const rows = Math.max(1, Math.ceil(count / 8));
+  let left = count;
+  for (let r = 0; r < rows && left > 0; r++) {
+    const n = Math.ceil(left / (rows - r));
+    left -= n;
+    const span = (b.s1 - b.s0) - 2.4;
+    for (let k = 0; k < n; k++) {
+      const s = b.s0 + 1.2 + (n === 1 ? span / 2 : (span * k) / (n - 1));
+      const p = W3(b.sec, b.tR + 0.9 + r * 1.2, s, b.hTop + 0.2 + r * 0.3);
+      out.push({ wx: p[0], wy: p[1], wz: p[2], yaw: Math.atan2(-b.sec.n[0], -b.sec.n[1]), nx: b.sec.n[0], nz: b.sec.n[1] });
+    }
+  }
+  return out;
+}
+const vipSeatMesh = new THREE.InstancedMesh(seatGeom, new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0.1 }), VIP_NAMES.length * VIP_MAX);
+vipSeatMesh.frustumCulled = false;
+scene.add(vipSeatMesh);
+const C_VIPFREE = new THREE.Color(0.95, 0.62, 0.16);
+function layoutVipSeats() {
+  VIP_NAMES.forEach((name, bi) => {
+    const pos = computeVipSeats(name, Math.min(vipOf(name).seats, VIP_MAX));
+    vipSeatPositions[name] = pos;
+    for (let k = 0; k < VIP_MAX; k++) {
+      const idx = bi * VIP_MAX + k;
+      if (k < pos.length) {
+        dummy.position.set(pos[k].wx, pos[k].wy, pos[k].wz); dummy.rotation.set(0, pos[k].yaw, 0); dummy.scale.set(1.35, 1.35, 1.35); dummy.updateMatrix();
+        vipSeatMesh.setMatrixAt(idx, dummy.matrix);
+      } else vipSeatMesh.setMatrixAt(idx, ZERO);
+    }
+  });
+  vipSeatMesh.instanceMatrix.needsUpdate = true;
+}
+function paintVip() {
+  VIP_NAMES.forEach((name, bi) => {
+    for (let k = 0; k < Math.min(vipOf(name).seats, VIP_MAX); k++) {
+      const st = vipSeatState(name, k + 1);
+      vipSeatMesh.setColorAt(bi * VIP_MAX + k, st === "selected" ? C_SEL : st === "sold" ? C_SOLD : st === "closed" ? C_CLOSED : C_VIPFREE);
+    }
+  });
+  if (vipSeatMesh.instanceColor) vipSeatMesh.instanceColor.needsUpdate = true;
+}
+function vipSeatObj(name, no) {
+  const pos = vipSeatPositions[name] && vipSeatPositions[name][no - 1];
+  return pos ? { vip: true, box: name, sector: name, row: 1, seat: no, i: -1, ...pos } : null;
+}
+
+// выбор мест и ложи целиком
+const vipSel = new Map();     // ложа -> { whole, seats: Set }
+function vipSeatState(name, no) {
+  const v = vipOf(name);
+  if (!v.open) return "closed";
+  if (v.sold.includes(no)) return "sold";
+  const sel = vipSel.get(name);
+  return sel && (sel.whole || sel.seats.has(no)) ? "selected" : "free";
+}
+const vipWholeFree = name => { const v = vipOf(name); return v.open && v.sold.length === 0; };
+function vipSeatSelectedCount() { let n = 0; for (const s of vipSel.values()) if (!s.whole) n += s.seats.size; return n; }
+function vipCartCount() { let n = 0; for (const [name, s] of vipSel) n += s.whole ? vipOf(name).seats : s.seats.size; return n; }
+function vipItems() {
+  const out = [];
+  for (const [name, s] of vipSel) {
+    const v = vipOf(name);
+    if (s.whole) out.push({ box: name, whole: true, seats: Array.from({ length: v.seats }, (_, k) => k + 1), price: v.boxPrice });
+    else if (s.seats.size) out.push({ box: name, whole: false, seats: [...s.seats].sort((a, b) => a - b), price: v.seatPrice * s.seats.size });
+  }
+  return out;
+}
+function afterVipChange() { refreshAll(); updateSeatCard(); }
+function toggleVipSeat(name, no) {
+  const v = vipOf(name);
+  if (!v.open) { toast("Ложа закрыта для продажи"); return; }
+  if (v.mode === "whole") { toast("Эта ложа продаётся только целиком"); return; }
+  if (v.sold.includes(no)) { toast("Это место уже продано"); return; }
+  let sel = vipSel.get(name);
+  if (!sel) vipSel.set(name, sel = { whole: false, seats: new Set() });
+  if (sel.whole) { sel.whole = false; sel.seats = new Set(); }
+  if (sel.seats.has(no)) sel.seats.delete(no);
+  else {
+    if (selected.size + vipSeatSelectedCount() >= STATE.max) { toast(`Не больше ${STATE.max} мест в одном заказе`); return; }
+    sel.seats.add(no);
+  }
+  if (!sel.whole && sel.seats.size === 0) vipSel.delete(name);
+  afterVipChange();
+}
+function toggleVipWhole(name) {
+  const v = vipOf(name);
+  if (!v.open) { toast("Ложа закрыта для продажи"); return; }
+  if (v.mode === "seats") { toast("Эта ложа продаётся только по местам"); return; }
+  const cur = vipSel.get(name);
+  if (cur && cur.whole) vipSel.delete(name);
+  else {
+    if (!vipWholeFree(name)) { toast("В ложе есть проданные места: целиком её купить нельзя"); return; }
+    vipSel.set(name, { whole: true, seats: new Set() });
+  }
+  afterVipChange();
+}
+
+// панель ложи
+let currentVip = null;
+const modeText = m => (m === "seats" ? "продаётся по местам" : m === "whole" ? "продаётся только целиком" : "по местам или целиком");
+function openVip(name) { currentVip = name; renderVipPanel(); $("vipPanel").classList.remove("hidden"); }
+function closeVip() { currentVip = null; $("vipPanel").classList.add("hidden"); }
+function renderVipPanel() {
+  if (!currentVip) return;
+  const name = currentVip, v = vipOf(name), sel = vipSel.get(name);
+  $("vpTitle").textContent = `${name} · ${v.seats} мест`;
+  const seatsBox = $("vpSeats");
+  seatsBox.replaceChildren();
+  if (!v.open) {
+    $("vpSub").textContent = "Эта ложа не продаётся на выбранный матч.";
+    $("vpWholeBox").classList.add("hidden"); $("vpView").classList.add("hidden");
+    return;
+  }
+  $("vpView").classList.remove("hidden");
+  $("vpSub").textContent = `${modeText(v.mode)} · место ${fmt(v.seatPrice)}${v.mode !== "seats" ? ` · вся ложа ${fmt(v.boxPrice)}` : ""} · свободно ${v.seats - v.sold.length} из ${v.seats}`;
+  const whole = $("vpWholeBox");
+  whole.classList.toggle("hidden", v.mode === "seats");
+  const wholeSelected = !!(sel && sel.whole);
+  $("vpWhole").textContent = wholeSelected ? "Убрать ложу из корзины" : `Купить ложу целиком · ${fmt(v.boxPrice)}`;
+  $("vpWhole").disabled = !wholeSelected && !vipWholeFree(name);
+  if (v.mode === "whole") { const n = document.createElement("div"); n.className = "vp-note"; n.textContent = "Отдельные места в этой ложе не продаются."; seatsBox.appendChild(n); return; }
+  for (let no = 1; no <= v.seats; no++) {
+    const st = vipSeatState(name, no);
+    const b = document.createElement("button");
+    b.className = "vp-seat " + st; b.textContent = no; b.type = "button";
+    b.title = `${name} · место ${no} · ${st === "sold" ? "продано" : fmt(v.seatPrice)}`;
+    b.addEventListener("click", () => toggleVipSeat(name, no));
+    seatsBox.appendChild(b);
+  }
+}
+document.getElementById("vpClose").addEventListener("click", closeVip);
+document.getElementById("vpWhole").addEventListener("click", () => { if (currentVip) toggleVipWhole(currentVip); });
+document.getElementById("vpView").addEventListener("click", () => {
+  if (!currentVip) return;
+  const v = vipOf(currentVip);
+  const free = Array.from({ length: v.seats }, (_, k) => k + 1).find(n => !v.sold.includes(n)) || 1;
+  const s = vipSeatObj(currentVip, Math.ceil(v.seats / 2) <= v.seats && !v.sold.includes(Math.ceil(v.seats / 2)) ? Math.ceil(v.seats / 2) : free);
+  closeVip();
+  if (s) enterSeat(s);
+});
+layoutVipSeats();
 
 // ================= постобработка =================
 const rt = new THREE.WebGLRenderTarget(innerWidth * PR, innerHeight * PR, { samples: 4 });
@@ -883,7 +1053,7 @@ function setUi() {
   $("schemeBtn").classList.toggle("hidden", mode === "overview");
   $("seatCard").classList.toggle("hidden", mode !== "seat");
   $("backBtn").textContent = mode === "seat" ? "← К сектору" : "← К арене";
-  $("crumbTitle").textContent = currentSector ? `Сектор ${currentSector} · ${tierName(currentSector)}` : "";
+  $("crumbTitle").textContent = currentSector ? (currentSector.startsWith("VIP") ? `${currentSector} · VIP-ложа` : `Сектор ${currentSector} · ${tierName(currentSector)}`) : "";
   if (mode === "overview") $("seatPanel").classList.remove("show");
   Object.values(labelSprites).forEach(sp => (sp.visible = mode === "overview"));
   roofSteel.visible = shell.visible = wallScreen.visible = mode !== "overview";
@@ -913,6 +1083,7 @@ function enterSeat(s) {
   flyTo(eyeOf(s), new THREE.Vector3(0, 1.2, 0), 1.3, 66, () => { initLookFromCamera(); });
 }
 function backFromSeat() {
+  if (viewSeat && viewSeat.vip) { enterOverview(); return; }
   mode = "sector"; viewSeat = null;
   camera.near = 0.1; camera.updateProjectionMatrix();
   const f = sectorFocus(currentSector);
@@ -927,6 +1098,20 @@ function goBack() {
 // ================= карточка места и соседи =================
 function updateSeatCard() {
   const s = viewSeat; if (!s) return;
+  if (s.vip) {
+    const v = vipOf(s.box), vst = vipSeatState(s.box, s.seat), bt = $("scCart");
+    $("scTitle").textContent = `${s.box} · место ${s.seat}`;
+    $("scSub").textContent = `VIP-ложа · ${v.mode === "whole" ? "только целиком " + fmt(v.boxPrice) : fmt(v.seatPrice)} · ${vst === "sold" ? "продано" : vst === "closed" ? "не продаётся" : vst === "selected" ? "выбрано" : "свободно"}`;
+    if (v.mode === "whole") {
+      const w = !!(vipSel.get(s.box) && vipSel.get(s.box).whole);
+      bt.disabled = !v.open || !(w || vipWholeFree(s.box));
+      bt.textContent = w ? "Убрать ложу" : `Ложа целиком · ${fmt(v.boxPrice)}`;
+    } else {
+      bt.disabled = !(vst === "free" || vst === "selected");
+      bt.textContent = vst === "selected" ? "Убрать из корзины" : vst === "free" ? `В корзину · ${fmt(v.seatPrice)}` : "Недоступно";
+    }
+    return;
+  }
   const st = stateOf(s);
   $("scTitle").textContent = `Сектор ${s.sector} · ряд ${s.row} · место ${s.seat}`;
   $("scSub").textContent = `${tierName(s.sector)} · ${fmt(priceOf(s))} · ${STATE_TEXT[st].split(" (")[0]}`;
@@ -945,7 +1130,11 @@ function neighbor(s, dir) {
 }
 function moveSeat(dir) {
   if (mode !== "seat" || tween) return;
-  const n = neighbor(viewSeat, dir);
+  let n;
+  if (viewSeat.vip) {
+    const d = dir === "L" ? 1 : dir === "R" ? -1 : 0, no = viewSeat.seat + d;
+    n = d && no >= 1 && no <= vipOf(viewSeat.box).seats ? vipSeatObj(viewSeat.box, no) : null;
+  } else n = neighbor(viewSeat, dir);
   if (!n) { toast("Дальше мест нет"); return; }
   viewSeat = n;
   updateSeatCard();
@@ -962,8 +1151,8 @@ function setMouse(e) {
   raycaster.setFromCamera(mouse, camera);
 }
 function pickSectorAt() {
-  const h = raycaster.intersectObjects(sectorMeshes, false)[0];
-  return h ? h.object.userData.sector : null;
+  const h = raycaster.intersectObjects(sectorMeshes.concat(vipMeshes), false)[0];
+  return h ? (h.object.userData.vip || h.object.userData.sector) : null;
 }
 function pickSeatAt() {
   const ray = raycaster.ray;
@@ -980,6 +1169,11 @@ function pickSeatAt() {
 function showInfo(name) {
   const el = $("info");
   if (!name) { el.innerHTML = "Наведите на сектор"; return; }
+  if (VIP_NAMES.includes(name)) {
+    const v = vipOf(name);
+    el.innerHTML = `<b>${name}</b> · VIP-ложа<small>${v.open ? `свободно ${v.seats - v.sold.length} из ${v.seats} · ${modeText(v.mode)} · место ${fmt(v.seatPrice)}` : "не продаётся"}</small>`;
+    return;
+  }
   if (STATE.closed.has(name)) { el.innerHTML = `<b>Сектор ${name}</b> · ${tierName(name)}<small>закрыт для продажи</small>`; return; }
   const st = sectorStats(name);
   const free = seats.filter(s => s.sector === name && stateOf(s) === "free");
@@ -988,9 +1182,15 @@ function showInfo(name) {
 }
 function setHoverSector(name) {
   if (hoverSector === name) return;
-  if (hoverSector) { sectorMat[hoverSector].emissive.setHex(0); drawLabel(labelSprites[hoverSector], hoverSector, false); }
+  if (hoverSector) {
+    if (sectorMat[hoverSector]) sectorMat[hoverSector].emissive.setHex(0); else if (vipGlass[hoverSector]) vipGlass[hoverSector].opacity = 0.3;
+    drawLabel(labelSprites[hoverSector], hoverSector, false);
+  }
   hoverSector = name;
-  if (name) { sectorMat[name].emissive.setHex(0x3a1a60); drawLabel(labelSprites[name], name, true); }
+  if (name) {
+    if (sectorMat[name]) sectorMat[name].emissive.setHex(0x3a1a60); else if (vipGlass[name]) vipGlass[name].opacity = 0.55;
+    drawLabel(labelSprites[name], name, true);
+  }
   showInfo(name);
   paintSeats();
 }
@@ -1041,7 +1241,7 @@ dom.addEventListener("pointerup", e => {
   downAt = null;
   if (moved > 5) return;
   setMouse(e);
-  if (mode === "overview") { const n = pickSectorAt(); if (n) enterSector(n); }
+  if (mode === "overview") { const n = pickSectorAt(); if (n) { if (VIP_NAMES.includes(n)) openVip(n); else enterSector(n); } }
   else if (mode === "sector") { const s = pickSeatAt(); if (s) { $("tooltip").classList.add("hidden"); enterSeat(s); } }
 });
 dom.addEventListener("pointerleave", () => { look.drag = null; $("tooltip").classList.add("hidden"); });
@@ -1116,7 +1316,7 @@ $("map").addEventListener("click", e => {
   if (!g) return;
   const s = byId.get(+g.dataset.id), st = stateOf(s);
   if (st === "free") {
-    if (selected.size >= STATE.max) { toast(`Не больше ${STATE.max} мест в одном заказе`); return; }
+    if (selected.size + vipSeatSelectedCount() >= STATE.max) { toast(`Не больше ${STATE.max} мест в одном заказе`); return; }
     selected.add(s.i);
   } else if (st === "selected") selected.delete(s.i);
   else { toast(STATE_TEXT[st].charAt(0).toUpperCase() + STATE_TEXT[st].slice(1)); return; }
@@ -1129,7 +1329,7 @@ $("panelClose").addEventListener("click", () => $("seatPanel").classList.remove(
 function toggleSeat(s) {
   const st = stateOf(s);
   if (st === "free") {
-    if (selected.size >= STATE.max) { toast(`Не больше ${STATE.max} мест в одном заказе`); return; }
+    if (selected.size + vipSeatSelectedCount() >= STATE.max) { toast(`Не больше ${STATE.max} мест в одном заказе`); return; }
     selected.add(s.i);
   } else if (st === "selected") selected.delete(s.i);
   refreshAll();
@@ -1137,12 +1337,19 @@ function toggleSeat(s) {
 }
 function renderCart() {
   const items = [...selected].map(id => byId.get(id)).sort((a, b) => sectorSort(a.sector, b.sector) || a.row - b.row || a.seat - b.seat);
-  $("cartList").innerHTML = items.map(s =>
-    `<li><span>${s.sector} · ряд ${s.row} · место ${s.seat}</span><b>${fmt(priceOf(s))}</b><button data-remove="${s.i}" title="Убрать">×</button></li>`).join("");
-  $("cartCount").textContent = items.length;
-  $("cartTotal").textContent = fmt(items.reduce((acc, s) => acc + priceOf(s), 0));
-  $("cartEmpty").style.display = items.length ? "none" : "block";
-  $("checkout").disabled = items.length === 0 || MATCH.status !== "on_sale";
+  const vip = vipItems();
+  const lines = items.map(s =>
+    `<li><span>${s.sector} · ряд ${s.row} · место ${s.seat}</span><b>${fmt(priceOf(s))}</b><button data-remove="${s.i}" title="Убрать">×</button></li>`);
+  for (const it of vip) {
+    if (it.whole) lines.push(`<li><span>${it.box} · ложа целиком (${it.seats.length} мест)</span><b>${fmt(it.price)}</b><button data-vip-remove="${it.box}:all" title="Убрать">×</button></li>`);
+    else for (const n of it.seats) lines.push(`<li><span>${it.box} · место ${n}</span><b>${fmt(vipOf(it.box).seatPrice)}</b><button data-vip-remove="${it.box}:${n}" title="Убрать">×</button></li>`);
+  }
+  $("cartList").innerHTML = lines.join("");
+  $("cartCount").textContent = items.length + vipCartCount();
+  $("cartTotal").textContent = fmt(items.reduce((acc, s) => acc + priceOf(s), 0) + vip.reduce((acc, v) => acc + v.price, 0));
+  const empty = lines.length === 0;
+  $("cartEmpty").style.display = empty ? "block" : "none";
+  $("checkout").disabled = empty || MATCH.status !== "on_sale";
 }
 function refreshLabels() {
   const lf = fromPrice(true), uf = fromPrice(false);
@@ -1151,11 +1358,21 @@ function refreshLabels() {
 }
 function refreshAll() {
   paintSeats();
+  paintVip();
   refreshLabels();
   renderCart();
+  if (currentVip) renderVipPanel();
   if ($("seatPanel").classList.contains("show")) renderSeats();
 }
 $("cartList").addEventListener("click", e => {
+  const vb = e.target.closest("button[data-vip-remove]");
+  if (vb) {
+    const [box, what] = vb.dataset.vipRemove.split(":");
+    const sel = vipSel.get(box);
+    if (sel) { if (what === "all") vipSel.delete(box); else { sel.seats.delete(+what); if (!sel.whole && sel.seats.size === 0) vipSel.delete(box); } }
+    refreshAll(); updateSeatCard();
+    return;
+  }
   const b = e.target.closest("button[data-remove]");
   if (!b) return;
   selected.delete(+b.dataset.remove);
@@ -1164,7 +1381,11 @@ $("cartList").addEventListener("click", e => {
 $("cartToggle").addEventListener("click", () => $("cartDrawer").classList.toggle("hidden"));
 $("backBtn").addEventListener("click", goBack);
 $("scBack").addEventListener("click", backFromSeat);
-$("scCart").addEventListener("click", () => { if (viewSeat) toggleSeat(viewSeat); });
+$("scCart").addEventListener("click", () => {
+  if (!viewSeat) return;
+  if (viewSeat.vip) { if (vipOf(viewSeat.box).mode === "whole") toggleVipWhole(viewSeat.box); else toggleVipSeat(viewSeat.box, viewSeat.seat); }
+  else toggleSeat(viewSeat);
+});
 $("nL").addEventListener("click", () => moveSeat("L"));
 $("nR").addEventListener("click", () => moveSeat("R"));
 $("nF").addEventListener("click", () => moveSeat("F"));
@@ -1182,11 +1403,14 @@ const ORDER_ERRORS = {
   sales_closed: "Продажа на этот матч приостановлена", seat_taken: "Часть мест уже купили, они убраны из корзины",
   not_available: "Часть мест недоступна, они убраны из корзины", too_many_requests: "Слишком много попыток, подождите минуту",
   storage_unavailable: "Сервис временно недоступен, повторите чуть позже",
+  vip_mode: "Эта ложа теперь продаётся иначе, проверьте выбор", bad_vip: "Не удалось разобрать выбор в VIP-ложе", bad_seats: "Проверьте выбранные места (не больше лимита)",
 };
 function openCheckout() {
   const items = [...selected].map(id => byId.get(id));
-  const total = items.reduce((acc, s) => acc + priceOf(s), 0);
-  const list = items.map(s => `${s.sector} · ряд ${s.row} · место ${s.seat} — ${fmt(priceOf(s))}`).join("<br>");
+  const vip = vipItems();
+  const total = items.reduce((acc, s) => acc + priceOf(s), 0) + vip.reduce((acc, v) => acc + v.price, 0);
+  const vipLine = v => (v.whole ? `${v.box} · ложа целиком (${v.seats.length} мест) — ${fmt(v.price)}` : `${v.box} · места ${v.seats.join(", ")} — ${fmt(v.price)}`);
+  const list = [...items.map(s => `${s.sector} · ряд ${s.row} · место ${s.seat} — ${fmt(priceOf(s))}`), ...vip.map(vipLine)].join("<br>");
   const body = $("modalBody");
   body.innerHTML = `
     <h2>Оформление заказа</h2>
@@ -1212,14 +1436,15 @@ function openCheckout() {
     try {
       const res = await api(`/api/matches/${MATCH.id}/orders`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ seats: items.map(s => s.i), name, phone, email }),
+        body: JSON.stringify({ seats: items.map(s => s.i), vip: vip.map(v => (v.whole ? { box: v.box, whole: true } : { box: v.box, seats: v.seats })), name, phone, email }),
       });
       res.seats.forEach(x => STATE.sold.add(x.i));
-      selected.clear();
+      (res.vip || []).forEach(v => { const cur = vipOf(v.box); v.seats.forEach(n => { if (!cur.sold.includes(n)) cur.sold.push(n); }); });
+      selected.clear(); vipSel.clear();
       body.innerHTML = `
         <h2>Заказ оформлен (демо)</h2>
         <p>Номер заказа: <b>${res.orderId}</b></p>
-        <div class="summary">${res.seats.map(s => `${s.sector} · ряд ${s.row} · место ${s.seat} — ${fmt(s.price)}`).join("<br>")}<br><b>Итого: ${fmt(res.total)}</b></div>
+        <div class="summary">${[...res.seats.map(s => `${s.sector} · ряд ${s.row} · место ${s.seat} — ${fmt(s.price)}`), ...(res.vip || []).map(vipLine)].join("<br>")}<br><b>Итого: ${fmt(res.total)}</b></div>
         <p style="font-size:13px;opacity:.7">Оплата в этой версии демонстрационная: деньги не списываются.</p>
         <div class="actions"><button class="btn primary" id="fdone">Готово</button></div>`;
       $("fdone").onclick = () => { closeModal(); refreshAll(); updateSeatCard(); };
@@ -1227,7 +1452,7 @@ function openCheckout() {
     } catch (err) {
       $("fpay").disabled = false;
       $("ferr").textContent = ORDER_ERRORS[err.message] || "Не удалось оформить заказ";
-      if (err.status === 409) { await syncState(); if (selected.size === 0) closeModal(); else openCheckout(); }
+      if (err.status === 409) { await syncState(); if (selected.size === 0 && vipSel.size === 0) closeModal(); else openCheckout(); }
     }
   };
 }
@@ -1261,6 +1486,11 @@ function renderHeader() {
 function pruneSelected() {
   let removed = 0;
   for (const id of [...selected]) { if (stateOf(byId.get(id)) !== "selected") { selected.delete(id); removed++; } }
+  for (const [name, sel] of [...vipSel]) {
+    const v = vipOf(name);
+    const bad = !v.open || (sel.whole ? (v.mode === "seats" || v.sold.length > 0) : (v.mode === "whole" || [...sel.seats].some(n => v.sold.includes(n) || n > v.seats)));
+    if (bad) { vipSel.delete(name); removed++; }
+  }
   if (removed) toast("Часть выбранных мест стала недоступна и убрана из корзины");
 }
 async function syncState() {
@@ -1270,6 +1500,7 @@ async function syncState() {
     if (err.status === 404) location.search = "";
     return;
   }
+  layoutVipSeats();
   pruneSelected();
   renderHeader();
   if (cubeUrl !== (MATCH.cubeImage || null)) { cubeUrl = MATCH.cubeImage || null; cubeImg = await Boards.loadImage(cubeUrl); }
@@ -1310,7 +1541,7 @@ renderHeader();
 setUi();
 refreshAll();
 requestAnimationFrame(animate);
-window.__app = { get mode() { return mode; }, seats, byId, selected, stateOf, enterSector, enterSeat, getState: () => STATE, getMatch: () => MATCH };
+window.__app = { get mode() { return mode; }, seats, byId, selected, stateOf, enterSector, enterSeat, getState: () => STATE, getMatch: () => MATCH, openVip, toggleVipSeat, toggleVipWhole, vipSeatObj, vipSel };
 </script>
 </body>
 </html>
