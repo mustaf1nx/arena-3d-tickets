@@ -72,11 +72,11 @@
   .seat.free:hover circle { fill: #8db8ff; }
   .seat.selected circle { fill: #ffb020; stroke: #fff; cursor: pointer; }
   .seat.sold circle { fill: #4a2b44; stroke: #6b3f63; cursor: not-allowed; }
-  .seat.blocked circle { fill: none; stroke: #ffffff88; stroke-dasharray: 14 8; cursor: not-allowed; }
+  .seat.blocked circle, .seat.closed circle { fill: none; stroke: #ffffff88; stroke-dasharray: 14 8; cursor: not-allowed; }
   .seat text { font-size: 56px; fill: #fff; text-anchor: middle; pointer-events: none; }
   .seat.selected text { fill: #3a1a00; }
   .seat.sold text { fill: #9a7592; }
-  .seat.blocked text { fill: #ffffff99; }
+  .seat.blocked text, .seat.closed text { fill: #ffffff99; }
   .rowlbl { font-size: 60px; fill: #f7c6d4; text-anchor: end; }
 
   .modal { position: fixed; inset: 0; background: rgba(10,0,8,.7); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 6; }
@@ -102,6 +102,7 @@
     <span id="venueName"></span>
     <div class="demo-tag">прототип · оплата не проводится</div>
   </div>
+  <button class="btn" id="lightBtn"></button>
   <button class="btn" id="reset">Сбросить демо</button>
 </header>
 
@@ -175,6 +176,7 @@
 const CONFIG = {
   currency: "₸",
   maxSeats: 10,
+  closedSectors: ["D7"],   // на схеме зала D7 серый: сектор не в продаже (убрать из списка, чтобы открыть)
   brand: "Билеты · Арена",   // название вашего сервиса, заменить на своё
   eventName: "Футзал · Название матча",
   teams: ["ХОЗЯЕВА", "ГОСТИ"],
@@ -197,6 +199,8 @@ const CONFIG = {
 const LAY = window.LAYOUT.sectors;
 const INNER = new Set(Object.keys(LAY).filter(n => LAY[n].inner));
 const PLAN_PITCH = 112.93;
+const Q = 13 / window.LAYOUT.scale;   // константы ниже заданы при масштабе 13 пунктов на метр
+const VIP_SECTORS = ["D2", "D4", "D6", "B6"];
 
 function mulberry32(a) {
   return function () {
@@ -229,9 +233,10 @@ let hoverSeat = null;
 const fmt = n => n.toLocaleString("ru-RU") + " " + CONFIG.currency;
 const priceOf = s => CONFIG.tiers.find(t => s.row <= t.maxRow).price;
 const tierName = name => INNER.has(name) ? "Нижний ярус" : "Верхний ярус";
-const STATE_TEXT = { free: "свободно", selected: "выбрано", sold: "продано", blocked: "не продаётся (повтор номера в схеме, уточнить)" };
+const STATE_TEXT = { free: "свободно", selected: "выбрано", sold: "продано", blocked: "не продаётся (повтор номера в схеме, уточнить)", closed: "сектор закрыт для продажи" };
 
 function stateOf(s) {
+  if (CONFIG.closedSectors.includes(s.sector)) return "closed";
   if (s.flag) return "blocked";
   if (s.demoSold || soldSet.has(s.id)) return "sold";
   if (selected.has(s.id)) return "selected";
@@ -255,9 +260,9 @@ const rowRise = sec => sec.inner ? RISE_IN : clamp(sec.pitch * 0.75, 0.3, 0.55);
 const rowH = (sec, k) => sec.inner ? H0 + (k + 1) * RISE_IN : AISLE_H + FASCIA + k * rowRise(sec);
 
 // размеры площадки и прохода (метры, по плану)
-const FLOOR = { w: 38.8, d: 23.0 };
-const OCT_IN = { hx: 27.85, hz: 19.3, c: 6.55 };   // задняя граница нижнего яруса
-const OCT_OUT = { hx: 29.0, hz: 20.4, c: 7.2 };    // передняя граница верхнего яруса
+const FLOOR = { w: 38.8 * Q, d: 23.0 * Q };
+const OCT_IN = { hx: 27.85 * Q, hz: 19.3 * Q, c: 6.55 * Q };   // задняя граница нижнего яруса
+const OCT_OUT = { hx: 29.0 * Q, hz: 20.4 * Q, c: 7.2 * Q };    // передняя граница верхнего яруса
 
 // ================= сцена =================
 const scene = new THREE.Scene();
@@ -284,77 +289,86 @@ controls.autoRotateSpeed = 0.5;
 function overviewPose() {
   const aspect = innerWidth / innerHeight;
   const k = aspect < 1.6 ? 1.6 / Math.max(aspect, 0.6) : 1;
-  const dist = 80 * Math.min(k, 2.2);
+  const dist = 80 * Q * Math.min(k, 2.2);
   return { pos: new THREE.Vector3(0, dist * 0.62, dist * 0.78), target: new THREE.Vector3(0, 3, 0) };
 }
 { const o = overviewPose(); camera.position.copy(o.pos); controls.target.copy(o.target); controls.update(); }
 
-// свет
-scene.add(new THREE.HemisphereLight(0x7a86c8, 0x1a0c22, 0.75));
-const key = new THREE.DirectionalLight(0xbfd0ff, 0.35);
+// свет: два режима (match — рабочее освещение как на фото, show — шоу), см. setLighting
+const hemi = new THREE.HemisphereLight(0xe6ecf8, 0x7a6f62, 1.15);
+scene.add(hemi);
+const key = new THREE.DirectionalLight(0xffffff, 0.45);
 key.position.set(30, 60, 40);
 scene.add(key);
-const washA = new THREE.PointLight(0x33c5ff, 1.1, 70, 1.6); washA.position.set(-22, 12, 0); scene.add(washA);
-const washB = new THREE.PointLight(0xff3d9a, 1.1, 70, 1.6); washB.position.set(22, 12, 0); scene.add(washB);
+const washA = new THREE.PointLight(0x33c5ff, 1.1, 80, 1.6); washA.position.set(-24, 12, 0); scene.add(washA);
+const washB = new THREE.PointLight(0xff3d9a, 1.1, 80, 1.6); washB.position.set(24, 12, 0); scene.add(washB);
+const spots = [];
 for (let i = 0; i < 4; i++) {
-  const sp = new THREE.SpotLight(0xffffff, 0.3, 80, 0.8, 0.6, 1.4);
+  const sp = new THREE.SpotLight(0xffffff, 0.8, 90, 0.9, 0.6, 1.4);
   const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-  sp.position.set(Math.cos(a) * 17, 20, Math.sin(a) * 10);
+  sp.position.set(Math.cos(a) * 18 * Q, 20, Math.sin(a) * 10 * Q);
   sp.target.position.set(0, 0, 0);
   scene.add(sp); scene.add(sp.target);
+  spots.push(sp);
 }
 
 const ground = new THREE.Mesh(new THREE.CircleGeometry(300, 64), new THREE.MeshStandardMaterial({ color: 0x0d0612, roughness: 1 }));
 ground.rotation.x = -Math.PI / 2; ground.position.y = -0.05;
 scene.add(ground);
 
-// пол вокруг площадки (заходит под нижний ярус)
-const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(46, 30.4), new THREE.MeshStandardMaterial({ color: 0x141a2c, roughness: 0.5, metalness: 0.2 }));
+// светлый паркет по всей площадке, как на фото
+const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(46 * Q, 30.4 * Q), new THREE.MeshStandardMaterial({ color: 0x9d8a68, roughness: 0.6 }));
 floorMesh.rotation.x = -Math.PI / 2;
 scene.add(floorMesh);
 
-// паркет с разметкой мини-футбола
+// разметка как на фото: синяя — футзал/гандбол 40 × 20, красная — баскетбол 28 × 15, белая — волейбол 18 × 9
 function courtTexture() {
   const PXM = 50, W = FLOOR.w, H = FLOOR.d;
   const c = document.createElement("canvas");
   c.width = Math.round(W * PXM); c.height = Math.round(H * PXM);
   const x = c.getContext("2d");
-  x.fillStyle = "#b98652"; x.fillRect(0, 0, c.width, c.height);
+  x.fillStyle = "#bba37a"; x.fillRect(0, 0, c.width, c.height);
   x.save(); x.scale(PXM, PXM);
   for (let i = 0; i < W; i += 0.2) {
-    x.fillStyle = i % 0.4 < 0.2 ? "rgba(255,230,180,.07)" : "rgba(60,30,0,.06)";
+    x.fillStyle = i % 0.4 < 0.2 ? "rgba(255,240,205,.18)" : "rgba(120,80,30,.07)";
     x.fillRect(i, 0, 0.2, H);
   }
-  // футзал: поле 36 × 20 м, ворота 3 × 2 м
-  const PW = 36, PH = 20, mx = (W - PW) / 2, my = (H - PH) / 2, cy = PH / 2;
-  x.translate(mx, my);
-  x.strokeStyle = "#fff"; x.fillStyle = "#fff"; x.lineWidth = 0.08;
+  x.translate(W / 2, H / 2);
+  const pen = (color, w) => { x.strokeStyle = color; x.fillStyle = color; x.lineWidth = w; };
   const dot = (px, py, r) => { x.beginPath(); x.arc(px, py, r, 0, Math.PI * 2); x.fill(); };
-  x.strokeRect(0, 0, PW, PH);
-  x.beginPath(); x.moveTo(PW / 2, 0); x.lineTo(PW / 2, PH); x.stroke();
-  x.beginPath(); x.arc(PW / 2, cy, 3, 0, Math.PI * 2); x.stroke();
-  dot(PW / 2, cy, 0.12);
-  // штрафные площади: две четверти окружности r = 6 м от штанг и линия между ними
-  x.beginPath(); x.arc(0, cy - 1.5, 6, -Math.PI / 2, 0); x.stroke();
-  x.beginPath(); x.arc(0, cy + 1.5, 6, 0, Math.PI / 2); x.stroke();
-  x.beginPath(); x.moveTo(6, cy - 1.5); x.lineTo(6, cy + 1.5); x.stroke();
-  x.beginPath(); x.arc(PW, cy - 1.5, 6, Math.PI, Math.PI * 1.5); x.stroke();
-  x.beginPath(); x.arc(PW, cy + 1.5, 6, Math.PI / 2, Math.PI); x.stroke();
-  x.beginPath(); x.moveTo(PW - 6, cy - 1.5); x.lineTo(PW - 6, cy + 1.5); x.stroke();
-  // отметки пенальти (6 м) и второго пенальти (10 м)
-  [6, 10, PW - 10, PW - 6].forEach(px => dot(px, cy, 0.1));
-  // угловые дуги
-  [[0, 0, 0, Math.PI / 2], [PW, 0, Math.PI / 2, Math.PI], [PW, PH, Math.PI, Math.PI * 1.5], [0, PH, Math.PI * 1.5, Math.PI * 2]].forEach(([ax, ay, a0, a1]) => {
-    x.beginPath(); x.arc(ax, ay, 0.25, a0, a1); x.stroke();
+  const seg = (x0, y0, x1, y1) => { x.beginPath(); x.moveTo(x0, y0); x.lineTo(x1, y1); x.stroke(); };
+  // волейбол (белая)
+  pen("#fbfbfb", 0.05);
+  x.strokeRect(-9, -4.5, 18, 9); seg(0, -4.5, 0, 4.5); seg(-3, -4.5, -3, 4.5); seg(3, -4.5, 3, 4.5);
+  // баскетбол (красная)
+  pen("#c2312d", 0.05);
+  x.strokeRect(-14, -7.5, 28, 15); seg(0, -7.5, 0, 7.5);
+  x.beginPath(); x.arc(0, 0, 1.8, 0, Math.PI * 2); x.stroke();
+  [-1, 1].forEach(sg => {
+    const bx = sg * 14;
+    x.strokeRect(sg > 0 ? bx - 5.8 : bx, -2.45, 5.8, 4.9);
+    x.beginPath(); x.arc(bx - sg * 5.8, 0, 1.8, sg > 0 ? Math.PI / 2 : -Math.PI / 2, sg > 0 ? Math.PI * 1.5 : Math.PI / 2); x.stroke();
+    x.beginPath(); x.arc(bx - sg * 1.575, 0, 6.75, sg > 0 ? Math.PI - 1.2 : -1.2, sg > 0 ? Math.PI + 1.2 : 1.2); x.stroke();
+    seg(bx, -6.6, bx - sg * 2.99, -6.6); seg(bx, 6.6, bx - sg * 2.99, 6.6);
   });
+  // футзал (синяя) — основная
+  pen("#1d4fd2", 0.09);
+  x.strokeRect(-20, -10, 40, 20); seg(0, -10, 0, 10);
+  x.beginPath(); x.arc(0, 0, 3, 0, Math.PI * 2); x.stroke();
+  dot(0, 0, 0.13);
+  x.beginPath(); x.arc(-20, -1.5, 6, -Math.PI / 2, 0); x.stroke();
+  x.beginPath(); x.arc(-20, 1.5, 6, 0, Math.PI / 2); x.stroke();
+  seg(-14, -1.5, -14, 1.5);
+  x.beginPath(); x.arc(20, -1.5, 6, Math.PI, Math.PI * 1.5); x.stroke();
+  x.beginPath(); x.arc(20, 1.5, 6, Math.PI / 2, Math.PI); x.stroke();
+  seg(14, -1.5, 14, 1.5);
+  [-14, -10, 10, 14].forEach(px => dot(px, 0, 0.1));
   x.restore();
-  x.fillStyle = "rgba(255,255,255,.75)"; x.font = "bold 70px Segoe UI, Arial"; x.textAlign = "center"; x.textBaseline = "middle";
-  x.fillText("ARENA", c.width / 2, c.height / 2 - 90);
   const t = new THREE.CanvasTexture(c);
   t.anisotropy = renderer.capabilities.getMaxAnisotropy();
   return t;
 }
-const court = new THREE.Mesh(new THREE.PlaneGeometry(FLOOR.w, FLOOR.d), new THREE.MeshStandardMaterial({ map: courtTexture(), roughness: 0.8, metalness: 0 }));
+const court = new THREE.Mesh(new THREE.PlaneGeometry(FLOOR.w, FLOOR.d), new THREE.MeshStandardMaterial({ map: courtTexture(), roughness: 0.55, metalness: 0 }));
 court.rotation.x = -Math.PI / 2; court.position.y = 0.03;
 scene.add(court);
 
@@ -375,10 +389,10 @@ function netMaterial(rx, ry, opacity) {
   return new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false });
 }
 
-// ворота
+// ворота 3 × 2 м на линиях поля длиной 40 м
 const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.4 });
 [-1, 1].forEach(sg => {
-  const gx = sg * 18;
+  const gx = sg * 20;
   const g = new THREE.Group();
   [-1.5, 1.5].forEach(z => { const p = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2, 0.1), white); p.position.set(gx, 1, z); g.add(p); });
   const bar = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 3.1), white); bar.position.set(gx, 2, 0); g.add(bar);
@@ -388,10 +402,11 @@ const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.4 }
   scene.add(g);
 });
 
-// защитные сетки перед торцевыми трибунами (на фото видны у секторов A и C)
+// прозрачные защитные сетки у торцов: на фото подвешены к фермам почти до пола перед секторами A и C
 [-1, 1].forEach(sg => {
-  const net = new THREE.Mesh(new THREE.PlaneGeometry(24, 7.5), netMaterial(48, 15, 0.14));
-  net.rotation.y = Math.PI / 2; net.position.set(sg * 22.1, 3.75, 0);
+  const w = 26 * Q, h = 13;
+  const net = new THREE.Mesh(new THREE.PlaneGeometry(w, h), netMaterial(Math.round(w / 0.5), Math.round(h / 0.5), 0.12));
+  net.rotation.y = Math.PI / 2; net.position.set(sg * 22.1 * Q, h / 2, 0);
   scene.add(net);
 });
 
@@ -400,9 +415,9 @@ function scoreboardTexture() {
   const c = document.createElement("canvas"); c.width = 1024; c.height = 512;
   const x = c.getContext("2d");
   const g = x.createLinearGradient(0, 0, 0, 512);
-  g.addColorStop(0, "#1a0b3a"); g.addColorStop(1, "#4a0f5a");
+  g.addColorStop(0, "#0d1a4a"); g.addColorStop(1, "#1a3a8a");
   x.fillStyle = g; x.fillRect(0, 0, 1024, 512);
-  x.fillStyle = "#ff3d9a"; x.fillRect(0, 0, 1024, 16); x.fillRect(0, 496, 1024, 16);
+  x.fillStyle = "#3b82ff"; x.fillRect(0, 0, 1024, 16); x.fillRect(0, 496, 1024, 16);
   x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = "#fff";
   x.font = "bold 54px Segoe UI, Arial"; x.fillText(CONFIG.eventName.toUpperCase(), 512, 90);
   x.font = "bold 190px Segoe UI, Arial"; x.fillStyle = "#ffd27a"; x.fillText("0 : 0", 512, 270);
@@ -421,16 +436,26 @@ scene.add(scoreboard);
   scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x8a8fa8 })));
 }
 
-// купол и ферма со светом
-const shell = new THREE.Mesh(
-  new THREE.SphereGeometry(1, 64, 32, 0, Math.PI * 2, 0, Math.PI / 2),
-  new THREE.MeshStandardMaterial({ color: 0x150b1f, roughness: 1, side: THREE.BackSide }));
-shell.scale.set(54, 28, 42);
+// большой экран над стороной D (на фото подвешен к фермам)
+const wallScreen = new THREE.Mesh(new THREE.BoxGeometry(16, 5.5, 0.5), new THREE.MeshStandardMaterial({ color: 0x0c0d12, roughness: 0.35, metalness: 0.4 }));
+wallScreen.position.set(0, 14.5, -(OCT_OUT.hz + 4.5));
+scene.add(wallScreen);
+
+// купол (виден только изнутри): бежевые стены; стальные фермы и ряды светильников
+const shellMat = new THREE.MeshStandardMaterial({ color: 0xa89d88, roughness: 1, side: THREE.BackSide });
+const shell = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 32, 0, Math.PI * 2, 0, Math.PI / 2), shellMat);
+shell.scale.set(54 * Q, 28, 42 * Q);
 scene.add(shell);
-const TR = { rx: 19, rz: 11 };
+const steel = new THREE.MeshStandardMaterial({ color: 0x8e949f, metalness: 0.6, roughness: 0.5 });
+const roofSteel = new THREE.Group();
+[-15, -7.5, 0, 7.5, 15].forEach(z => { const b = new THREE.Mesh(new THREE.BoxGeometry(56, 0.7, 0.7), steel); b.position.set(0, 21, z); roofSteel.add(b); });
+[-24, -16, -8, 0, 8, 16, 24].forEach(x => { const b = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 30), steel); b.position.set(x, 20.7, 0); roofSteel.add(b); });
+scene.add(roofSteel);
+const showOnly = [];
+const TR = { rx: 19 * Q, rz: 11 * Q };
 const truss = new THREE.Mesh(new THREE.TorusGeometry(16, 0.3, 8, 90), new THREE.MeshStandardMaterial({ color: 0x33384a, metalness: 0.7, roughness: 0.4 }));
-truss.rotation.x = Math.PI / 2; truss.scale.set(TR.rx / 16, TR.rz / 16, 1); truss.position.y = 21;
-scene.add(truss);
+truss.rotation.x = Math.PI / 2; truss.scale.set(TR.rx / 16, TR.rz / 16, 1); truss.position.y = 22;
+scene.add(truss); showOnly.push(truss);
 const beams = [];
 {
   const geom = new THREE.CylinderGeometry(2.4, 0.08, 26, 20, 1, true);
@@ -438,11 +463,11 @@ const beams = [];
   const cols = [0x3fbaff, 0xff4da6];
   for (let i = 0; i < 20; i++) {
     const a = (i / 20) * Math.PI * 2;
-    const pos = new THREE.Vector3(Math.cos(a) * TR.rx, 20.8, Math.sin(a) * TR.rz);
+    const pos = new THREE.Vector3(Math.cos(a) * TR.rx, 21.8, Math.sin(a) * TR.rz);
     const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.35, 0.5), new THREE.MeshBasicMaterial({ color: 0xfff1d0, toneMapped: false }));
-    lamp.position.copy(pos); scene.add(lamp);
+    lamp.position.copy(pos); scene.add(lamp); showOnly.push(lamp);
     const m = new THREE.Mesh(geom, new THREE.MeshBasicMaterial({ color: cols[i % 2], transparent: true, opacity: 0.035, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-    m.position.copy(pos); m.userData.i = i; scene.add(m); beams.push(m);
+    m.position.copy(pos); m.userData.i = i; scene.add(m); beams.push(m); showOnly.push(m);
   }
 }
 
@@ -474,7 +499,7 @@ function buildSectorMesh(name) {
       quad(W3(sec, tA, a[1], 0), W3(sec, tB, b[1], 0), W3(sec, tB, b[1], h), W3(sec, tA, a[1], h), COL.side);
     });
   }
-  if (!sec.inner) {
+  if (!sec.inner && !VIP_SECTORS.includes(name)) {
     const tR = sec.t0 + R * sec.pitch, hl = rowH(sec, R - 1);
     sec.b[R].forEach(iv => quad(W3(sec, tR, iv[0], hl), W3(sec, tR, iv[1], hl), W3(sec, tR, iv[1], hl + WALL_H), W3(sec, tR, iv[0], hl + WALL_H), COL.wall));
   }
@@ -568,6 +593,9 @@ const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 const BODY_COLORS = [0xd24a4a, 0x2d5fd6, 0xeeeeee, 0x2a2a30, 0xe8b13a, 0x39a36b, 0x8b5bd6, 0x1c8fa8];
 const SKIN = [0xf1c9a5, 0xd9a577, 0xb97c50, 0x8d5a3b];
 const prng = mulberry32(7);
+const rowMax = {};
+seats.forEach(s => { rowMax[s.sector] = Math.max(rowMax[s.sector] || 0, s.row); });
+const hash01 = i => { const v = Math.sin(i * 12.9898) * 43758.5453; return v - Math.floor(v); };
 seats.forEach(s => {
   dummy.position.set(s.wx, s.wy, s.wz);
   dummy.rotation.set(0, s.yaw, 0);
@@ -578,6 +606,13 @@ seats.forEach(s => {
   dummy.scale.set(sc, sc, sc);
   dummy.updateMatrix();
   s.pmat = dummy.matrix.clone();
+  const hr = hash01(s.i);
+  if (INNER.has(s.sector)) {
+    s.real = hr < 0.5 ? new THREE.Color(0.8, 0.82, 0.88) : new THREE.Color(0.06 + hr * 0.05, 0.3 + hr * 0.1, 0.72);
+  } else {
+    const tt = (s.row - 7) / Math.max(1, rowMax[s.sector] - 7);
+    s.real = hr < 0.08 && tt < 0.25 ? new THREE.Color(0.8, 0.82, 0.88) : new THREE.Color(0.1 - tt * 0.07 + hr * 0.03, 0.4 - tt * 0.3 + hr * 0.04, 0.82 - tt * 0.4);
+  }
   bodyMesh.setColorAt(s.i, new THREE.Color(BODY_COLORS[Math.floor(prng() * BODY_COLORS.length)]));
   headMesh.setColorAt(s.i, new THREE.Color(SKIN[Math.floor(prng() * SKIN.length)]));
 });
@@ -585,7 +620,7 @@ scene.add(seatMesh, bodyMesh, headMesh);
 
 const C_FREE = new THREE.Color(0.18, 0.46, 1.0), C_FREE_H = new THREE.Color(0.55, 0.78, 1.5), C_FREE_DIM = new THREE.Color(0.08, 0.17, 0.4);
 const C_SOLD = new THREE.Color(0.13, 0.1, 0.16), C_SEL = new THREE.Color(2.0, 1.3, 0.2), C_BLK = new THREE.Color(0.28, 0.3, 0.36);
-const C_HOVER = new THREE.Color(2.0, 1.9, 1.3);
+const C_HOVER = new THREE.Color(2.0, 1.9, 1.3), C_CLOSED = new THREE.Color(0.2, 0.2, 0.25);
 
 function paintSeats() {
   for (const s of seats) {
@@ -593,8 +628,10 @@ function paintSeats() {
     let c;
     if (s === hoverSeat && (st === "free" || st === "selected")) c = C_HOVER;
     else if (st === "selected") c = C_SEL;
-    else if (st === "sold") c = C_SOLD;
+    else if (st === "closed") c = C_CLOSED;
     else if (st === "blocked") c = C_BLK;
+    else if (mode === "seat") c = s.real;
+    else if (st === "sold") c = C_SOLD;
     else if (mode === "sector" && s.sector !== currentSector) c = C_FREE_DIM;
     else if (mode === "overview" && s.sector === hoverSector) c = C_FREE_H;
     else c = C_FREE;
@@ -653,7 +690,7 @@ function drawLed(r, text, c1, c2) {
   ctx.fillStyle = "#fff"; ctx.fillText(text, W / 2, H / 2 + 2);
   r.tex.needsUpdate = true;
 }
-const ledLow = ribbon(octLoop(21.7, 13.9, 3.0), 0.05, 1.05, 16);
+const ledLow = ribbon(octLoop(21.7 * Q, 13.9 * Q, 3.0 * Q), 0.05, 1.05, 16);
 const ledUp = ribbon(octLoop(OCT_OUT.hx - 0.04, OCT_OUT.hz - 0.04, OCT_OUT.c), AISLE_H + 0.08, AISLE_H + FASCIA - 0.08, 14);
 
 // подписи секторов
@@ -684,13 +721,43 @@ Object.keys(bySector).forEach(name => {
   labelSprites[name] = sp;
 });
 
+// VIP-ложи со схемы зала: VIP 2, VIP 1, VIP 3 за секторами D2, D4, D6 и VIP 4 за B6 (в таблице мест их нет)
+{
+  const glass = new THREE.MeshStandardMaterial({ color: 0xa9c9ea, transparent: true, opacity: 0.3, roughness: 0.1, metalness: 0.2, side: THREE.DoubleSide, depthWrite: false });
+  const edge = new THREE.LineBasicMaterial({ color: 0x20242e });
+  const slab = new THREE.MeshStandardMaterial({ color: 0x2a2330, roughness: 0.9 });
+  [["VIP 2", "D2"], ["VIP 1", "D4"], ["VIP 3", "D6"], ["VIP 4", "B6"]].forEach(([label, name]) => {
+    const sec = LAY[name], R = sec.rows, tR = sec.t0 + R * sec.pitch, hTop = rowH(sec, R - 1);
+    const iv = sec.b[R], s0 = Math.min(...iv.map(a => a[0])), s1 = Math.max(...iv.map(a => a[1]));
+    const w = s1 - s0, depth = 3.4, height = 3.2, rotY = Math.atan2(-sec.l[1], sec.l[0]);
+    const c = W3(sec, tR + depth / 2, (s0 + s1) / 2, hTop + height / 2);
+    const g = new THREE.BoxGeometry(w, height, depth);
+    const box = new THREE.Mesh(g, glass);
+    box.position.set(c[0], c[1], c[2]); box.rotation.y = rotY;
+    const lines = new THREE.LineSegments(new THREE.EdgesGeometry(g), edge);
+    lines.position.copy(box.position); lines.rotation.copy(box.rotation);
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(w, 0.2, depth), slab);
+    floor.position.set(c[0], hTop + 0.1, c[2]); floor.rotation.y = rotY;
+    scene.add(box, lines, floor);
+    const cv = document.createElement("canvas"); cv.width = 192; cv.height = 100;
+    const tex = new THREE.CanvasTexture(cv);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+    sp.userData = { c: cv, tex };
+    sp.position.set(c[0], c[1] + 2.4, c[2]); sp.scale.set(4.4, 2.3, 1); sp.renderOrder = 10;
+    drawLabel(sp, label, false);
+    scene.add(sp);
+    labelSprites[label] = sp;
+  });
+}
+
 // ================= постобработка =================
 const rt = new THREE.WebGLRenderTarget(innerWidth * PR, innerHeight * PR, { samples: 4 });
 const composer = new THREE.EffectComposer(renderer, rt);
 composer.setPixelRatio(PR);
 composer.setSize(innerWidth, innerHeight);
 composer.addPass(new THREE.RenderPass(scene, camera));
-composer.addPass(new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.45, 0.5, 0.9));
+const bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.3, 0.5, 0.9);
+composer.addPass(bloomPass);
 
 // ================= камера: полёты и вид с места =================
 let tween = null;
@@ -766,6 +833,7 @@ function setUi() {
   $("crumbTitle").textContent = currentSector ? `Сектор ${currentSector} · ${tierName(currentSector)}` : "";
   if (mode === "overview") $("seatPanel").classList.remove("show");
   Object.values(labelSprites).forEach(sp => (sp.visible = mode === "overview"));
+  roofSteel.visible = shell.visible = wallScreen.visible = mode !== "overview";
   setHint();
 }
 
@@ -859,6 +927,7 @@ function pickSeatAt() {
 function showInfo(name) {
   const el = $("info");
   if (!name) { el.innerHTML = "Наведите на сектор"; return; }
+  if (CONFIG.closedSectors.includes(name)) { el.innerHTML = `<b>Сектор ${name}</b> · ${tierName(name)}<small>закрыт для продажи</small>`; return; }
   const st = sectorStats(name);
   const free = seats.filter(s => s.sector === name && stateOf(s) === "free");
   const from = free.length ? fmt(Math.min(...free.map(priceOf))) : "мест нет";
@@ -1030,8 +1099,8 @@ function refreshLabels() {
   const key = `${lf}|${uf}`;
   if (refreshLabels.key !== key) {
     refreshLabels.key = key;
-    drawLed(ledLow, `${CONFIG.eventName.toUpperCase()}  ·  НИЖНИЙ ЯРУС ОТ ${lf ? fmt(lf) : "—"}`, "#3b0f6e", "#8a1fa8");
-    drawLed(ledUp, `ВЕРХНИЙ ЯРУС ОТ ${uf ? fmt(uf) : "—"}  ·  ${CONFIG.eventName.toUpperCase()}`, "#0f2a6e", "#1f63d8");
+    drawLed(ledLow, `${CONFIG.eventName.toUpperCase()}  ·  НИЖНИЙ ЯРУС ОТ ${lf ? fmt(lf) : "—"}`, "#1a2a9e", "#3158e0");
+    drawLed(ledUp, `ВЕРХНИЙ ЯРУС ОТ ${uf ? fmt(uf) : "—"}  ·  ${CONFIG.eventName.toUpperCase()}`, "#12206e", "#2a4fc0");
   }
 }
 function refreshAll() {
@@ -1115,6 +1184,24 @@ $("modal").addEventListener("click", e => { if (e.target.id === "modal") closeMo
 $("brand").textContent = CONFIG.brand;
 $("eventName").textContent = CONFIG.eventName;
 $("venueName").textContent = CONFIG.venue;
+const LIGHTING = {
+  match: { bg: 0x16171c, fog: 0.0022, hemi: 0.6, sky: 0xe6ecf8, ground: 0x7a6f62, key: 0.25, wash: 0, spot: 0.2, shell: 0xa89d88, shellEm: 0x14110c, bloom: 0.2, show: false },
+  show: { bg: 0x0b0410, fog: 0.005, hemi: 0.75, sky: 0x7a86c8, ground: 0x1a0c22, key: 0.35, wash: 1.1, spot: 0.3, shell: 0x150b1f, shellEm: 0x000000, bloom: 0.45, show: true },
+};
+function setLighting(name) {
+  const L = LIGHTING[name];
+  scene.background.setHex(L.bg); scene.fog.color.setHex(L.bg); scene.fog.density = L.fog;
+  hemi.intensity = L.hemi; hemi.color.setHex(L.sky); hemi.groundColor.setHex(L.ground);
+  key.intensity = L.key; washA.intensity = washB.intensity = L.wash;
+  spots.forEach(s => (s.intensity = L.spot));
+  shellMat.color.setHex(L.shell); shellMat.emissive.setHex(L.shellEm);
+  bloomPass.strength = L.bloom;
+  showOnly.forEach(o => (o.visible = L.show));
+  $("lightBtn").textContent = name === "match" ? "Свет: матч" : "Свет: шоу";
+  setLighting.mode = name;
+}
+$("lightBtn").addEventListener("click", () => setLighting(setLighting.mode === "match" ? "show" : "match"));
+setLighting("match");
 setUi();
 refreshAll();
 requestAnimationFrame(animate);

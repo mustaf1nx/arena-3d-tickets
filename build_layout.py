@@ -15,7 +15,7 @@ import pymupdf
 here = Path(__file__).resolve().parent
 pdf_path = sys.argv[1] if len(sys.argv) > 1 else r"C:\Users\musta\Downloads\Telegram Desktop\ПЛАН ПОСАДКИ_II_ВСЕ СЕКТОРА.pdf"
 
-S = 13.0               # пунктов PDF на метр (подобрано так, что ряды нижнего яруса ~1 м, место ~0.5 м)
+S = 12.0               # пунктов PDF на метр: по фото площадка ~42 × 25 м, футзальное поле 40 × 20 м
 CX, CY = 703.3, 479.8  # центр арены на карте (пункты PDF)
 
 INNER_FILL = {(0.5, 0.5, 0.5), (0.03, 0.25, 0.4)}
