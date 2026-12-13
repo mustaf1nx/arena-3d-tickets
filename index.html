@@ -1,0 +1,1152 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The FUTURE of TICKETING — арена 3D (прототип)</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { font-family: "Segoe UI", system-ui, Arial, sans-serif; color: #fff; background: #0b0410; }
+  button { font: inherit; }
+  #scene { position: fixed; inset: 0; }
+  #scene canvas { display: block; touch-action: none; }
+
+  .top { position: fixed; top: 0; left: 0; right: 0; z-index: 2; display: flex; align-items: center; gap: 16px; padding: 16px 24px; pointer-events: none; }
+  .top > * { pointer-events: auto; }
+  .brand { font-size: 24px; font-weight: 300; letter-spacing: .5px; text-shadow: 0 2px 12px rgba(0,0,0,.7); }
+  .brand b { font-weight: 700; }
+  .admit { background: #ff2d6f; color: #fff; font-size: 11px; font-weight: 700; letter-spacing: 1px; padding: 3px 8px; border-radius: 4px; transform: rotate(-4deg); display: inline-block; }
+  .event { margin-left: auto; text-align: right; font-size: 13px; opacity: .92; text-shadow: 0 2px 10px rgba(0,0,0,.7); }
+  .event b { display: block; font-size: 17px; }
+  .demo-tag { font-size: 11px; opacity: .6; }
+
+  .btn { border: 1px solid rgba(255,255,255,.35); background: rgba(20,4,16,.65); color: #fff; border-radius: 999px; padding: 8px 16px; cursor: pointer; backdrop-filter: blur(6px); }
+  .btn:hover { background: rgba(255,255,255,.2); }
+  .btn.primary { background: linear-gradient(90deg, #ff2d6f, #ff7a18); border: 0; font-weight: 600; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn.sm { padding: 6px 12px; font-size: 13px; }
+  .hidden { display: none !important; }
+
+  .hint { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 2; font-size: 13px; opacity: .8; background: rgba(20,4,16,.6); padding: 6px 14px; border-radius: 999px; pointer-events: none; white-space: nowrap; }
+  .info { position: fixed; top: 88px; left: 24px; z-index: 2; width: 290px; background: rgba(20,4,16,.72); border: 1px solid rgba(255,255,255,.2); border-radius: 14px; padding: 12px 16px; font-size: 14px; backdrop-filter: blur(6px); pointer-events: none; }
+  .info small { display: block; opacity: .75; margin-top: 4px; font-size: 13px; }
+  .tier-tag { position: fixed; right: 24px; z-index: 2; background: rgba(20,4,16,.75); border: 1px solid #ffd27a; color: #ffd27a; padding: 7px 14px; border-radius: 999px; font-size: 13px; letter-spacing: .6px; white-space: nowrap; pointer-events: none; }
+  #tagLower { top: 96px; }
+  #tagUpper { top: 136px; }
+
+  .crumbs { position: fixed; top: 84px; left: 24px; z-index: 3; display: flex; align-items: center; gap: 10px; }
+  .crumbs .title { background: rgba(20,4,16,.72); border: 1px solid rgba(255,255,255,.2); border-radius: 999px; padding: 7px 14px; font-size: 14px; }
+  #schemeBtn { position: fixed; top: 96px; right: 24px; z-index: 3; }
+
+  .tooltip { position: fixed; z-index: 4; pointer-events: none; background: rgba(20,4,16,.92); border: 1px solid #ffd27a; border-radius: 10px; padding: 7px 11px; font-size: 13px; white-space: nowrap; }
+
+  .cartbar { position: fixed; left: 24px; bottom: 16px; z-index: 3; display: flex; align-items: center; gap: 12px; background: rgba(20,4,16,.78); border: 1px solid rgba(255,255,255,.2); border-radius: 999px; padding: 8px 8px 8px 18px; backdrop-filter: blur(6px); }
+  .cartbar .sum { font-size: 14px; }
+  .cartbar .sum b { font-size: 16px; margin-left: 8px; }
+  .drawer { position: fixed; left: 24px; bottom: 72px; z-index: 3; width: 340px; max-height: 45vh; overflow: auto; background: rgba(20,4,16,.94); border: 1px solid rgba(255,255,255,.2); border-radius: 14px; padding: 10px 14px; }
+  .drawer ul { list-style: none; margin: 0; padding: 0; }
+  .drawer li { display: grid; grid-template-columns: 1fr auto 22px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,.1); font-size: 13px; }
+  .drawer li button { border: 0; background: transparent; color: #ffb3c7; cursor: pointer; font-size: 16px; }
+  .drawer .empty { opacity: .7; font-size: 13px; padding: 6px 0; }
+
+  .seatcard { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 14px; background: rgba(20,4,16,.86); border: 1px solid rgba(255,255,255,.25); border-radius: 18px; padding: 12px 16px; backdrop-filter: blur(8px); max-width: calc(100vw - 32px); flex-wrap: wrap; justify-content: center; }
+  .seatcard .sc-title { font-size: 16px; font-weight: 600; }
+  .seatcard .sc-sub { font-size: 13px; opacity: .8; margin-top: 2px; }
+  .seatcard .nav { display: grid; grid-template-columns: repeat(4, 34px); gap: 6px; }
+  .seatcard .nav button { height: 34px; border-radius: 10px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.08); color: #fff; cursor: pointer; }
+  .seatcard .nav button:hover { background: rgba(255,255,255,.22); }
+
+  .seatpanel { position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 100%); z-index: 4; background: rgba(18,4,14,.95); border-left: 1px solid rgba(255,255,255,.15); padding: 18px 18px 20px; transform: translateX(105%); transition: transform .4s ease; display: flex; flex-direction: column; }
+  .seatpanel.show { transform: translateX(0); }
+  .seatpanel .head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
+  .seatpanel h2 { font-size: 17px; margin: 0; font-weight: 600; }
+  .legend { display: flex; gap: 14px; font-size: 13px; flex-wrap: wrap; margin-bottom: 10px; }
+  .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin-right: 6px; vertical-align: -2px; }
+  .legend .free { background: #4c8dff; }
+  .legend .sel { background: #ffb020; }
+  .legend .sold { background: #4a2b44; }
+  .legend .blk { background: transparent; border: 2px dashed #ffffff88; }
+  .mapwrap { flex: 1; overflow: auto; border-radius: 10px; background: rgba(0,0,0,.25); padding: 8px; }
+  svg.map { display: block; }
+  svg.map circle { stroke-width: 6; }
+  .seat.free circle { fill: #4c8dff; stroke: #a8c8ff; cursor: pointer; }
+  .seat.free:hover circle { fill: #8db8ff; }
+  .seat.selected circle { fill: #ffb020; stroke: #fff; cursor: pointer; }
+  .seat.sold circle { fill: #4a2b44; stroke: #6b3f63; cursor: not-allowed; }
+  .seat.blocked circle { fill: none; stroke: #ffffff88; stroke-dasharray: 14 8; cursor: not-allowed; }
+  .seat text { font-size: 56px; fill: #fff; text-anchor: middle; pointer-events: none; }
+  .seat.selected text { fill: #3a1a00; }
+  .seat.sold text { fill: #9a7592; }
+  .seat.blocked text { fill: #ffffff99; }
+  .rowlbl { font-size: 60px; fill: #f7c6d4; text-anchor: end; }
+
+  .modal { position: fixed; inset: 0; background: rgba(10,0,8,.7); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 6; }
+  .modal .box { background: #2a0a1c; border: 1px solid rgba(255,255,255,.2); border-radius: 16px; padding: 22px; width: min(440px, 100%); max-height: 90vh; overflow: auto; }
+  .modal h2 { margin: 0 0 12px; font-size: 19px; }
+  .modal label { display: block; font-size: 13px; margin: 10px 0 4px; opacity: .85; }
+  .modal input { width: 100%; padding: 9px 12px; border: 1px solid rgba(255,255,255,.25); border-radius: 8px; font: inherit; background: rgba(255,255,255,.08); color: #fff; }
+  .modal .summary { font-size: 13px; background: rgba(255,255,255,.06); border-radius: 10px; padding: 10px 12px; margin-top: 12px; line-height: 1.6; }
+  .modal .actions { display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; }
+  .modal .err { color: #ffb3c7; font-size: 12px; min-height: 16px; margin-top: 6px; }
+  .toast { position: fixed; left: 50%; top: 84px; transform: translateX(-50%); z-index: 7; background: #1a0717; border: 1px solid #ffd27a; color: #fff; padding: 10px 16px; border-radius: 999px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  @media (max-width: 760px) { .event { display: none; } .info { width: auto; right: 24px; } .tier-tag { display: none; } }
+</style>
+</head>
+<body>
+<div id="scene"></div>
+
+<header class="top">
+  <div class="brand">The <b>FUTURE</b> of TICKETING</div>
+  <span class="admit">ADMIT ONE</span>
+  <div class="event">
+    <b id="eventName"></b>
+    <span id="venueName"></span>
+    <div class="demo-tag">прототип · оплата не проводится</div>
+  </div>
+  <button class="btn" id="reset">Сбросить демо</button>
+</header>
+
+<div class="tier-tag" id="tagLower"></div>
+<div class="tier-tag" id="tagUpper"></div>
+<div class="info" id="info">Наведите на сектор</div>
+
+<div class="crumbs hidden" id="crumbs">
+  <button class="btn" id="backBtn">← К арене</button>
+  <span class="title" id="crumbTitle"></span>
+</div>
+<button class="btn hidden" id="schemeBtn">Схема сектора</button>
+<div class="hint" id="hint"></div>
+<div class="tooltip hidden" id="tooltip"></div>
+
+<div class="seatcard hidden" id="seatCard">
+  <div>
+    <div class="sc-title" id="scTitle"></div>
+    <div class="sc-sub" id="scSub"></div>
+  </div>
+  <div class="nav">
+    <button id="nL" title="Левее (←)">◀</button>
+    <button id="nF" title="Ряд ближе к площадке (↑)">▲</button>
+    <button id="nB" title="Ряд дальше (↓)">▼</button>
+    <button id="nR" title="Правее (→)">▶</button>
+  </div>
+  <button class="btn primary" id="scCart"></button>
+  <button class="btn" id="scBack">← К сектору</button>
+</div>
+
+<div class="cartbar">
+  <div class="sum">Корзина: <span id="cartCount">0</span> мест<b id="cartTotal">0 ₸</b></div>
+  <button class="btn" id="cartToggle">Список</button>
+  <button class="btn primary" id="checkout" disabled>Оформить</button>
+</div>
+<div class="drawer hidden" id="cartDrawer">
+  <ul id="cartList"></ul>
+  <div class="empty" id="cartEmpty">Выберите места в секторе</div>
+</div>
+
+<aside class="seatpanel" id="seatPanel">
+  <div class="head">
+    <button class="btn sm" id="panelClose">Закрыть</button>
+    <h2 id="seatTitle"></h2>
+  </div>
+  <div class="legend">
+    <span><i class="free"></i>свободно</span>
+    <span><i class="sel"></i>выбрано</span>
+    <span><i class="sold"></i>продано</span>
+    <span><i class="blk"></i>не продаётся</span>
+  </div>
+  <div class="mapwrap" id="map"></div>
+</aside>
+
+<div class="modal hidden" id="modal"><div class="box" id="modalBody"></div></div>
+<div class="toast" id="toast"></div>
+
+<script src="vendor/three.min.js"></script>
+<script src="vendor/OrbitControls.js"></script>
+<script src="vendor/BufferGeometryUtils.js"></script>
+<script src="vendor/CopyShader.js"></script>
+<script src="vendor/LuminosityHighPassShader.js"></script>
+<script src="vendor/EffectComposer.js"></script>
+<script src="vendor/MaskPass.js"></script>
+<script src="vendor/RenderPass.js"></script>
+<script src="vendor/ShaderPass.js"></script>
+<script src="vendor/UnrealBloomPass.js"></script>
+<script src="seats-data.js"></script>
+<script>
+const CONFIG = {
+  currency: "₸",
+  maxSeats: 10,
+  eventName: "Название матча",
+  teams: ["ХОЗЯЕВА", "ГОСТИ"],
+  venue: "Арена",
+  // Цены-заглушки: организатор задаёт свои категории
+  tiers: [
+    { label: "Ряды 1–6", maxRow: 6, price: 15000 },
+    { label: "Ряды 7–12", maxRow: 12, price: 10000 },
+    { label: "Ряды 13–18", maxRow: 99, price: 6000 },
+  ],
+  demoSoldShare: 0.3,
+  demoSeed: 42,
+  storageKey: "arena-proto-sold-v2",
+  mapScale: 0.2,
+  seatR: 46,
+  seatFont: 56,
+  pad: { left: 330, right: 120, top: 150, bottom: 150 },
+};
+
+// Внутренний ярус (ряды 1–6) — секторы с нечётными номерами в рядах A/B/C/D, остальные — верхний ярус (ряды 7+)
+const INNER = new Set(["A1","A3","A5","A7","B1","B3","B5","B7","C1","C3","C5","C7","D1","D3","D5","D7"]);
+// Порядок секторов по часовой стрелке, если смотреть на план сверху (D — верхняя сторона, A — правая)
+const INNER_ORDER = ["D5","D7","A1","A3","A5","A7","B1","B3","B5","B7","C1","C3","C5","C7","D1","D3"];
+const OUTER_ORDER = ["D4","D6","A2","A4","A6","A8","B2","B4","B6","C2","C4","C6","C8","D2"];
+const PLAN_PITCH = 112.93;
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// ================= данные мест =================
+const seats = window.SEATS.map(([sector, row, seat, x, y, flag], i) => ({
+  i, id: `${sector}|${row}|${seat}|${x}|${y}`, sector, row, seat, px: x, py: y, flag: !!flag, demoSold: false,
+}));
+const byId = new Map(seats.map(s => [s.id, s]));
+const bySector = {};
+seats.forEach(s => (bySector[s.sector] ||= []).push(s));
+const rnd = mulberry32(CONFIG.demoSeed);
+seats.forEach(s => { s.demoSold = !s.flag && rnd() < CONFIG.demoSoldShare; });
+
+let soldSet = new Set(JSON.parse(localStorage.getItem(CONFIG.storageKey) || "[]"));
+const selected = new Set();
+let mode = "overview";           // overview | sector | seat
+let currentSector = null;
+let viewSeat = null;
+let hoverSector = null;
+let hoverSeat = null;
+
+const fmt = n => n.toLocaleString("ru-RU") + " " + CONFIG.currency;
+const priceOf = s => CONFIG.tiers.find(t => s.row <= t.maxRow).price;
+const tierName = name => INNER.has(name) ? "Нижний ярус" : "Верхний ярус";
+const STATE_TEXT = { free: "свободно", selected: "выбрано", sold: "продано", blocked: "не продаётся (повтор номера в схеме, уточнить)" };
+
+function stateOf(s) {
+  if (s.flag) return "blocked";
+  if (s.demoSold || soldSet.has(s.id)) return "sold";
+  if (selected.has(s.id)) return "selected";
+  return "free";
+}
+function sectorStats(name) {
+  const list = bySector[name] || [];
+  return { total: list.length, free: list.filter(s => stateOf(s) === "free").length };
+}
+function fromPrice(inner) {
+  const free = seats.filter(s => INNER.has(s.sector) === inner && stateOf(s) === "free");
+  return free.length ? Math.min(...free.map(priceOf)) : null;
+}
+function sectorSort(a, b) { return a[0].localeCompare(b[0]) || (+a.slice(1)) - (+b.slice(1)); }
+
+// ================= геометрия чаши =================
+const BASE = { a: 19, b: 12.5, n: 3 };
+const ring = (() => {
+  const N = 4000, raw = [], cum = [0];
+  for (let i = 0; i <= N; i++) {
+    const th = -Math.PI / 2 + (i / N) * Math.PI * 2;
+    const c = Math.cos(th), s = Math.sin(th);
+    raw.push([BASE.a * Math.sign(c) * Math.pow(Math.abs(c), 2 / BASE.n), BASE.b * Math.sign(s) * Math.pow(Math.abs(s), 2 / BASE.n)]);
+    if (i) cum.push(cum[i - 1] + Math.hypot(raw[i][0] - raw[i - 1][0], raw[i][1] - raw[i - 1][1]));
+  }
+  const L = cum[N], M = 1200, pts = [];
+  let k = 0;
+  for (let j = 0; j < M; j++) {
+    const target = (j / M) * L;
+    while (k < N - 1 && cum[k + 1] < target) k++;
+    const f = (target - cum[k]) / ((cum[k + 1] - cum[k]) || 1);
+    pts.push({ x: raw[k][0] + (raw[k + 1][0] - raw[k][0]) * f, z: raw[k][1] + (raw[k + 1][1] - raw[k][1]) * f });
+  }
+  pts.forEach((p, j) => {
+    const a = pts[(j - 1 + M) % M], b = pts[(j + 1) % M];
+    let tx = b.x - a.x, tz = b.z - a.z;
+    const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l;
+    p.nx = tz; p.nz = -tx;
+  });
+  function at(u) {
+    u = ((u % 1) + 1) % 1;
+    const f = u * M, j = Math.floor(f), fr = f - j;
+    const a = pts[j % M], b = pts[(j + 1) % M];
+    let nx = a.nx + (b.nx - a.nx) * fr, nz = a.nz + (b.nz - a.nz) * fr;
+    const l = Math.hypot(nx, nz) || 1;
+    return { x: a.x + (b.x - a.x) * fr, z: a.z + (b.z - a.z) * fr, nx: nx / l, nz: nz / l };
+  }
+  return { L, at };
+})();
+const lenAt = d => ring.L + 2 * Math.PI * d;
+
+// ряды: профиль трибун
+const LOWER = { d0: 2.2, depth: 0.85, rise: 0.42, h0: 0.45 };
+const UPPER = { depth: 0.8, rise: 0.5 };
+const CONC = 2.4, FASCIA = 1.5, WALL_H = 3.2;
+const D_UP0 = LOWER.d0 + 6 * LOWER.depth + CONC;
+const H_LOW = LOWER.h0 + 6 * LOWER.rise;
+function rowInfo(row) {
+  if (row <= 6) {
+    const dS = LOWER.d0 + (row - 1) * LOWER.depth;
+    return { dS, dE: dS + LOWER.depth, h: LOWER.h0 + row * LOWER.rise };
+  }
+  const k = row - 7;
+  return { dS: D_UP0 + k * UPPER.depth, dE: D_UP0 + (k + 1) * UPPER.depth, h: H_LOW + FASCIA + k * UPPER.rise };
+}
+
+// ширина сектора в «шагах кресел»
+const sectorW = {};
+for (const name in bySector) {
+  const xs = bySector[name].map(s => s.px);
+  sectorW[name] = (Math.max(...xs) - Math.min(...xs)) / PLAN_PITCH + 1;
+}
+const AISLE = 1.6;
+function layoutRing(order, centerName) {
+  const total = order.reduce((acc, n) => acc + sectorW[n] + AISLE, 0);
+  let cum = 0;
+  const out = {};
+  const shift = centerName ? -((sectorW[centerName] + AISLE) / 2) / total : 0;
+  order.forEach(n => {
+    const w = sectorW[n] + AISLE;
+    out[n] = {
+      u0: cum / total + shift, u1: (cum + w) / total + shift,
+      su0: (cum + AISLE / 2) / total + shift, su1: (cum + w - AISLE / 2) / total + shift,
+    };
+    cum += w;
+  });
+  return out;
+}
+const arcs = Object.assign({}, layoutRing(INNER_ORDER, null), layoutRing(OUTER_ORDER, "D4"));
+
+// ================= сцена =================
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0410);
+scene.fog = new THREE.FogExp2(0x0b0410, 0.0065);
+
+const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.1, 600);
+camera.rotation.order = "YXZ";
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+const PR = Math.min(window.devicePixelRatio || 1, 2);
+renderer.setPixelRatio(PR);
+renderer.setSize(innerWidth, innerHeight);
+document.getElementById("scene").appendChild(renderer.domElement);
+
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 4;
+controls.maxDistance = 150;
+controls.maxPolarAngle = Math.PI * 0.495;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.5;
+
+function overviewPose() {
+  const aspect = innerWidth / innerHeight;
+  const k = aspect < 1.6 ? 1.6 / Math.max(aspect, 0.6) : 1;
+  const dist = 78 * Math.min(k, 2.2);
+  return { pos: new THREE.Vector3(0, dist * 0.62, dist * 0.78), target: new THREE.Vector3(0, 3, 0) };
+}
+{ const o = overviewPose(); camera.position.copy(o.pos); controls.target.copy(o.target); controls.update(); }
+
+// свет
+scene.add(new THREE.HemisphereLight(0x7a86c8, 0x1a0c22, 0.75));
+const key = new THREE.DirectionalLight(0xbfd0ff, 0.35);
+key.position.set(30, 60, 40);
+scene.add(key);
+const washA = new THREE.PointLight(0x33c5ff, 1.1, 60, 1.6); washA.position.set(-16, 12, 0); scene.add(washA);
+const washB = new THREE.PointLight(0xff3d9a, 1.1, 60, 1.6); washB.position.set(16, 12, 0); scene.add(washB);
+for (let i = 0; i < 4; i++) {
+  const sp = new THREE.SpotLight(0xffffff, 0.55, 70, 0.75, 0.6, 1.4);
+  const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+  sp.position.set(Math.cos(a) * 15, 20, Math.sin(a) * 11);
+  sp.target.position.set(0, 0, 0);
+  scene.add(sp); scene.add(sp.target);
+}
+
+// пол и вне чаши
+const ground = new THREE.Mesh(new THREE.CircleGeometry(260, 64), new THREE.MeshStandardMaterial({ color: 0x0d0612, roughness: 1 }));
+ground.rotation.x = -Math.PI / 2; ground.position.y = -0.05;
+scene.add(ground);
+
+function innerFloor() {
+  const sh = new THREE.Shape();
+  const M = 240;
+  for (let j = 0; j < M; j++) {
+    const p = ring.at(j / M);
+    const x = p.x + p.nx * LOWER.d0, z = p.z + p.nz * LOWER.d0;
+    j ? sh.lineTo(x, -z) : sh.moveTo(x, -z);
+  }
+  const g = new THREE.ShapeGeometry(sh);
+  g.rotateX(-Math.PI / 2);
+  return g;
+}
+const floorMesh = new THREE.Mesh(innerFloor(), new THREE.MeshStandardMaterial({ color: 0x141a2c, roughness: 0.5, metalness: 0.2 }));
+floorMesh.position.y = 0;
+scene.add(floorMesh);
+
+// паркет
+function courtTexture() {
+  const PXM = 50, W = 30, H = 17;
+  const c = document.createElement("canvas");
+  c.width = W * PXM; c.height = H * PXM;
+  const x = c.getContext("2d");
+  x.fillStyle = "#16306f"; x.fillRect(0, 0, c.width, c.height);
+  x.save(); x.scale(PXM, PXM); x.translate(1, 1);
+  x.fillStyle = "#c4894e"; x.fillRect(0, 0, 28, 15);
+  for (let i = 0; i < 28; i += 0.2) {
+    x.fillStyle = i % 0.4 < 0.2 ? "rgba(255,230,180,.07)" : "rgba(60,30,0,.06)";
+    x.fillRect(i, 0, 0.2, 15);
+  }
+  x.fillStyle = "rgba(25,70,190,.85)";
+  x.fillRect(0, 5.05, 5.8, 4.9); x.fillRect(22.2, 5.05, 5.8, 4.9);
+  x.strokeStyle = "#fff"; x.lineWidth = 0.06;
+  x.strokeRect(0, 0, 28, 15);
+  x.beginPath(); x.moveTo(14, 0); x.lineTo(14, 15); x.stroke();
+  x.beginPath(); x.arc(14, 7.5, 1.8, 0, Math.PI * 2); x.stroke();
+  x.strokeRect(0, 5.05, 5.8, 4.9); x.strokeRect(22.2, 5.05, 5.8, 4.9);
+  x.beginPath(); x.arc(5.8, 7.5, 1.8, -Math.PI / 2, Math.PI / 2); x.stroke();
+  x.beginPath(); x.arc(22.2, 7.5, 1.8, Math.PI / 2, Math.PI * 1.5); x.stroke();
+  x.beginPath(); x.arc(1.575, 7.5, 6.75, -1.2, 1.2); x.stroke();
+  x.beginPath(); x.arc(26.425, 7.5, 6.75, Math.PI - 1.2, Math.PI + 1.2); x.stroke();
+  x.beginPath(); x.moveTo(0, 0.9); x.lineTo(2.99, 0.9); x.moveTo(0, 14.1); x.lineTo(2.99, 14.1);
+  x.moveTo(28, 0.9); x.lineTo(25.01, 0.9); x.moveTo(28, 14.1); x.lineTo(25.01, 14.1); x.stroke();
+  x.restore();
+  x.fillStyle = "rgba(255,255,255,.85)"; x.font = "bold 70px Segoe UI, Arial"; x.textAlign = "center"; x.textBaseline = "middle";
+  x.fillText("ARENA", c.width / 2, c.height / 2);
+  const t = new THREE.CanvasTexture(c);
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+}
+const court = new THREE.Mesh(new THREE.PlaneGeometry(30, 17), new THREE.MeshStandardMaterial({ map: courtTexture(), roughness: 0.35, metalness: 0.1 }));
+court.rotation.x = -Math.PI / 2; court.position.y = 0.03;
+scene.add(court);
+
+// кольца баскетбола
+const metal = new THREE.MeshStandardMaterial({ color: 0xcfd3dc, roughness: 0.4, metalness: 0.6 });
+[-1, 1].forEach(sg => {
+  const g = new THREE.Group();
+  const board = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.05, 1.8), new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, roughness: 0.2 }));
+  board.position.set(sg * 12.8, 3.3, 0);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.02, 8, 24), new THREE.MeshStandardMaterial({ color: 0xff6a1a, emissive: 0x551a00 }));
+  rim.rotation.x = Math.PI / 2; rim.position.set(sg * 12.43, 3.05, 0);
+  const pole = new THREE.Mesh(new THREE.BoxGeometry(0.2, 3.4, 0.2), metal); pole.position.set(sg * 15, 1.7, 0);
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.12, 0.12), metal); arm.position.set(sg * 13.9, 3.2, 0);
+  g.add(board, rim, pole, arm); scene.add(g);
+});
+
+// табло под куполом
+function scoreboardTexture() {
+  const c = document.createElement("canvas"); c.width = 1024; c.height = 512;
+  const x = c.getContext("2d");
+  const g = x.createLinearGradient(0, 0, 0, 512);
+  g.addColorStop(0, "#1a0b3a"); g.addColorStop(1, "#4a0f5a");
+  x.fillStyle = g; x.fillRect(0, 0, 1024, 512);
+  x.fillStyle = "#ff3d9a"; x.fillRect(0, 0, 1024, 16); x.fillRect(0, 496, 1024, 16);
+  x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = "#fff";
+  x.font = "bold 54px Segoe UI, Arial"; x.fillText(CONFIG.eventName.toUpperCase(), 512, 90);
+  x.font = "bold 190px Segoe UI, Arial"; x.fillStyle = "#ffd27a"; x.fillText("0 : 0", 512, 270);
+  x.font = "bold 46px Segoe UI, Arial"; x.fillStyle = "#fff";
+  x.fillText(CONFIG.teams[0], 230, 440); x.fillText(CONFIG.teams[1], 794, 440);
+  const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t;
+}
+const sbTex = scoreboardTexture();
+const sbFace = new THREE.MeshBasicMaterial({ map: sbTex, toneMapped: false });
+const sbDark = new THREE.MeshStandardMaterial({ color: 0x20202a, roughness: 0.5, metalness: 0.7 });
+const scoreboard = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.9, 5.6), [sbFace, sbFace, sbDark, sbDark, sbFace, sbFace]);
+scoreboard.position.set(0, 15.2, 0);
+scene.add(scoreboard);
+{
+  const pts = [];
+  [[-2.6, -2.6], [2.6, -2.6], [2.6, 2.6], [-2.6, 2.6]].forEach(([x, z]) => { pts.push(new THREE.Vector3(x, 16.6, z), new THREE.Vector3(x * 1.4, 21, z * 1.4)); });
+  scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x8a8fa8 })));
+}
+
+// купол (виден только изнутри) и ферма со светом
+const shell = new THREE.Mesh(
+  new THREE.SphereGeometry(1, 64, 32, 0, Math.PI * 2, 0, Math.PI / 2),
+  new THREE.MeshStandardMaterial({ color: 0x150b1f, roughness: 1, side: THREE.BackSide }));
+shell.scale.set(52, 28, 44);
+scene.add(shell);
+const truss = new THREE.Mesh(new THREE.TorusGeometry(16, 0.3, 8, 90), new THREE.MeshStandardMaterial({ color: 0x33384a, metalness: 0.7, roughness: 0.4 }));
+truss.rotation.x = Math.PI / 2; truss.scale.set(1, 0.74, 1); truss.position.y = 21;
+scene.add(truss);
+const beams = [];
+{
+  const geom = new THREE.CylinderGeometry(2.3, 0.08, 25, 20, 1, true);
+  geom.translate(0, 12.5, 0); geom.rotateX(Math.PI / 2);
+  const cols = [0x3fbaff, 0xff4da6];
+  for (let i = 0; i < 20; i++) {
+    const a = (i / 20) * Math.PI * 2;
+    const pos = new THREE.Vector3(Math.cos(a) * 16, 20.8, Math.sin(a) * 16 * 0.74);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.35, 0.5), new THREE.MeshBasicMaterial({ color: 0xfff1d0, toneMapped: false }));
+    lamp.position.copy(pos); scene.add(lamp);
+    const m = new THREE.Mesh(geom, new THREE.MeshBasicMaterial({ color: cols[i % 2], transparent: true, opacity: 0.035, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    m.position.copy(pos); m.userData.i = i; scene.add(m); beams.push(m);
+  }
+}
+
+// ================= трибуны =================
+const sectorMeshes = [];
+const sectorMat = {};
+function buildSectorMesh(name) {
+  const arc = arcs[name];
+  const list = bySector[name];
+  const inner = INNER.has(name);
+  const rmax = Math.max(...list.map(s => s.row));
+  const segs = [];
+  if (inner) {
+    let prev = 0;
+    for (let r = 1; r <= 6; r++) {
+      const ri = rowInfo(r);
+      segs.push({ a: [ri.dS, prev], b: [ri.dS, ri.h], k: "riser" });
+      segs.push({ a: [ri.dS, ri.h], b: [ri.dE, ri.h], k: "tread" });
+      prev = ri.h;
+    }
+    segs.push({ a: [rowInfo(6).dE, H_LOW], b: [D_UP0, H_LOW], k: "tread" });
+  } else {
+    let prev = H_LOW;
+    for (let r = 7; r <= rmax; r++) {
+      const ri = rowInfo(r);
+      segs.push({ a: [ri.dS, prev], b: [ri.dS, ri.h], k: "riser" });
+      segs.push({ a: [ri.dS, ri.h], b: [ri.dE, ri.h], k: "tread" });
+      prev = ri.h;
+    }
+    const last = rowInfo(rmax);
+    segs.push({ a: [last.dE, last.h], b: [last.dE, last.h + WALL_H], k: "wall" });
+  }
+  const COL = { tread: [0.30, 0.26, 0.40], riser: [0.17, 0.14, 0.23], wall: [0.11, 0.09, 0.15] };
+  const pos = [], col = [], idx = [];
+  const nSeg = Math.max(2, Math.ceil((arc.u1 - arc.u0) * ring.L / 1.0));
+  const P = (u, d, y) => { const p = ring.at(u); return [p.x + p.nx * d, y, p.z + p.nz * d]; };
+  const quad = (v0, v1, v2, v3, c) => {
+    const b = pos.length / 3;
+    [v0, v1, v2, v3].forEach(v => { pos.push(...v); col.push(...c); });
+    idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  };
+  segs.forEach(sg => {
+    for (let i = 0; i < nSeg; i++) {
+      const ua = arc.u0 + (arc.u1 - arc.u0) * (i / nSeg), ub = arc.u0 + (arc.u1 - arc.u0) * ((i + 1) / nSeg);
+      quad(P(ua, sg.a[0], sg.a[1]), P(ua, sg.b[0], sg.b[1]), P(ub, sg.b[0], sg.b[1]), P(ub, sg.a[0], sg.a[1]), COL[sg.k]);
+    }
+    if (sg.k === "tread") {
+      [arc.u0, arc.u1].forEach(u => quad(P(u, sg.a[0], 0), P(u, sg.b[0], 0), P(u, sg.b[0], sg.b[1]), P(u, sg.a[0], sg.a[1]), COL.riser));
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
+  sectorMat[name] = mat;
+  const mesh = new THREE.Mesh(g, mat);
+  mesh.userData.sector = name;
+  scene.add(mesh);
+  sectorMeshes.push(mesh);
+}
+
+// положения кресел
+const rowSeats = {};
+function placeSeats(name) {
+  const arc = arcs[name];
+  const list = bySector[name];
+  const xs = list.map(s => s.px);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), span = (maxX - minX) || 1;
+  list.forEach(s => {
+    const t = (s.px - minX) / span;
+    s.u = arc.su0 + t * (arc.su1 - arc.su0);
+    const p = ring.at(s.u), ri = rowInfo(s.row), d = ri.dS + 0.5;
+    s.wx = p.x + p.nx * d; s.wz = p.z + p.nz * d; s.wy = ri.h;
+    s.nx = p.nx; s.nz = p.nz;
+    s.yaw = Math.atan2(-p.nx, -p.nz);
+    const pitch = (arc.su1 - arc.su0) * lenAt(d) / Math.max(1, sectorW[name] - 1);
+    s.sx = clamp(pitch / 0.52, 0.8, 1.25);
+    (rowSeats[name + "|" + s.row] ||= []).push(s);
+  });
+}
+Object.keys(arcs).forEach(n => { if (bySector[n]) { buildSectorMesh(n); placeSeats(n); } });
+Object.values(rowSeats).forEach(a => a.sort((p, q) => p.u - q.u));
+
+// кресла и зрители
+function boxAt(w, h, d, x, y, z, rx) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  if (rx) g.rotateX(rx);
+  g.translate(x, y, z);
+  return g;
+}
+const seatGeom = THREE.BufferGeometryUtils.mergeBufferGeometries([
+  boxAt(0.44, 0.07, 0.42, 0, 0.44, 0.03),
+  boxAt(0.44, 0.52, 0.06, 0, 0.76, -0.2, -0.12),
+  boxAt(0.04, 0.05, 0.36, 0.235, 0.6, 0.02),
+  boxAt(0.04, 0.05, 0.36, -0.235, 0.6, 0.02),
+  boxAt(0.07, 0.42, 0.07, 0, 0.21, -0.05),
+]);
+const seatMesh = new THREE.InstancedMesh(seatGeom, new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.05 }), seats.length);
+seatMesh.frustumCulled = false;
+const bodyGeom = new THREE.CylinderGeometry(0.17, 0.2, 0.5, 10); bodyGeom.translate(0, 0.75, -0.04);
+const headGeom = new THREE.SphereGeometry(0.115, 10, 8); headGeom.translate(0, 1.13, -0.03);
+const bodyMesh = new THREE.InstancedMesh(bodyGeom, new THREE.MeshStandardMaterial({ roughness: 0.8 }), seats.length);
+const headMesh = new THREE.InstancedMesh(headGeom, new THREE.MeshStandardMaterial({ roughness: 0.7 }), seats.length);
+bodyMesh.frustumCulled = headMesh.frustumCulled = false;
+const dummy = new THREE.Object3D();
+const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+const BODY_COLORS = [0xd24a4a, 0x2d5fd6, 0xeeeeee, 0x2a2a30, 0xe8b13a, 0x39a36b, 0x8b5bd6, 0x1c8fa8];
+const SKIN = [0xf1c9a5, 0xd9a577, 0xb97c50, 0x8d5a3b];
+const prng = mulberry32(7);
+seats.forEach(s => {
+  dummy.position.set(s.wx, s.wy, s.wz);
+  dummy.rotation.set(0, s.yaw, 0);
+  dummy.scale.set(s.sx, 1, 1);
+  dummy.updateMatrix();
+  seatMesh.setMatrixAt(s.i, dummy.matrix);
+  s.mat = dummy.matrix.clone();
+  const sc = 0.92 + prng() * 0.16;
+  dummy.scale.set(sc, sc, sc);
+  dummy.updateMatrix();
+  s.pmat = dummy.matrix.clone();
+  bodyMesh.setColorAt(s.i, new THREE.Color(BODY_COLORS[Math.floor(prng() * BODY_COLORS.length)]));
+  headMesh.setColorAt(s.i, new THREE.Color(SKIN[Math.floor(prng() * SKIN.length)]));
+});
+scene.add(seatMesh, bodyMesh, headMesh);
+
+const C_FREE = new THREE.Color(0.18, 0.46, 1.0), C_FREE_H = new THREE.Color(0.55, 0.78, 1.5), C_FREE_DIM = new THREE.Color(0.08, 0.17, 0.4);
+const C_SOLD = new THREE.Color(0.13, 0.1, 0.16), C_SEL = new THREE.Color(2.0, 1.3, 0.2), C_BLK = new THREE.Color(0.28, 0.3, 0.36);
+const C_HOVER = new THREE.Color(2.0, 1.9, 1.3);
+
+function paintSeats() {
+  for (const s of seats) {
+    const st = stateOf(s);
+    let c;
+    if (s === hoverSeat && (st === "free" || st === "selected")) c = C_HOVER;
+    else if (st === "selected") c = C_SEL;
+    else if (st === "sold") c = C_SOLD;
+    else if (st === "blocked") c = C_BLK;
+    else if (mode === "sector" && s.sector !== currentSector) c = C_FREE_DIM;
+    else if (mode === "overview" && s.sector === hoverSector) c = C_FREE_H;
+    else c = C_FREE;
+    seatMesh.setColorAt(s.i, c);
+    const sold = st === "sold";
+    bodyMesh.setMatrixAt(s.i, sold ? multiply(s) : ZERO);
+    headMesh.setMatrixAt(s.i, sold ? multiply(s) : ZERO);
+  }
+  seatMesh.instanceColor.needsUpdate = true;
+  bodyMesh.instanceMatrix.needsUpdate = true;
+  headMesh.instanceMatrix.needsUpdate = true;
+}
+function multiply(s) { return s.pmat; }
+
+// LED-ленты
+function ribbon(dist, y0, y1, tileAspect) {
+  const SEG = 600, pos = [], uv = [], idx = [];
+  for (let j = 0; j <= SEG; j++) {
+    const u = j / SEG, p = ring.at(u);
+    pos.push(p.x + p.nx * dist, y0, p.z + p.nz * dist, p.x + p.nx * dist, y1, p.z + p.nz * dist);
+    uv.push(u, 0, u, 1);
+    if (j < SEG) { const b = j * 2; idx.push(b, b + 1, b + 3, b, b + 3, b + 2); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  const c = document.createElement("canvas"); c.width = 1024; c.height = Math.round(1024 / tileAspect);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.repeat.x = Math.max(1, Math.round(lenAt(dist) / ((y1 - y0) * tileAspect)));
+  tex.anisotropy = 8;
+  const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, toneMapped: false });
+  const mesh = new THREE.Mesh(g, mat);
+  scene.add(mesh);
+  return { mesh, tex, c };
+}
+function drawLed(r, text, c1, c2) {
+  const ctx = r.c.getContext("2d"), W = r.c.width, H = r.c.height;
+  const g = ctx.createLinearGradient(0, 0, W, 0);
+  g.addColorStop(0, c1); g.addColorStop(1, c2);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "rgba(255,255,255,.25)"; ctx.fillRect(0, 0, W, 4); ctx.fillRect(0, H - 4, W, 4);
+  let f = Math.floor(H * 0.55);
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  do { ctx.font = `bold ${f}px Segoe UI, Arial`; f -= 2; } while (ctx.measureText(text).width > W - 60 && f > 10);
+  ctx.fillStyle = "#fff"; ctx.fillText(text, W / 2, H / 2 + 2);
+  r.tex.needsUpdate = true;
+}
+const ledLow = ribbon(0.7, 0.05, 1.05, 16);
+const ledUp = ribbon(D_UP0 - 0.04, H_LOW + 0.1, H_LOW + FASCIA - 0.1, 14);
+
+// подписи секторов
+const labelSprites = {};
+function drawLabel(sp, name, active) {
+  const c = sp.userData.c, x = c.getContext("2d");
+  x.clearRect(0, 0, c.width, c.height);
+  x.fillStyle = active ? "rgba(255,45,111,.92)" : "rgba(20,4,16,.78)";
+  x.beginPath(); x.moveTo(30, 6); x.arcTo(c.width - 6, 6, c.width - 6, c.height - 6, 30); x.arcTo(c.width - 6, c.height - 6, 6, c.height - 6, 30);
+  x.arcTo(6, c.height - 6, 6, 6, 30); x.arcTo(6, 6, c.width - 6, 6, 30); x.fill();
+  x.fillStyle = "#fff"; x.font = "bold 72px Segoe UI, Arial"; x.textAlign = "center"; x.textBaseline = "middle";
+  x.fillText(name, c.width / 2, c.height / 2 + 4);
+  sp.userData.tex.needsUpdate = true;
+}
+Object.keys(bySector).forEach(name => {
+  const c = document.createElement("canvas"); c.width = 192; c.height = 100;
+  const tex = new THREE.CanvasTexture(c);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+  sp.userData = { c, tex };
+  const l = bySector[name];
+  const cx = l.reduce((a, s) => a + s.wx, 0) / l.length, cz = l.reduce((a, s) => a + s.wz, 0) / l.length;
+  const cy = Math.max(...l.map(s => s.wy));
+  sp.position.set(cx, cy + 2.6, cz);
+  sp.scale.set(4.6, 2.4, 1);
+  sp.renderOrder = 10;
+  drawLabel(sp, name, false);
+  scene.add(sp);
+  labelSprites[name] = sp;
+});
+
+// ================= постобработка =================
+const rt = new THREE.WebGLRenderTarget(innerWidth * PR, innerHeight * PR, { samples: 4 });
+const composer = new THREE.EffectComposer(renderer, rt);
+composer.setPixelRatio(PR);
+composer.setSize(innerWidth, innerHeight);
+composer.addPass(new THREE.RenderPass(scene, camera));
+const bloom = new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.45, 0.5, 0.9);
+composer.addPass(bloom);
+
+// ================= камера: полёты и вид с места =================
+let tween = null;
+const look = { yaw: 0, pitch: 0, yaw0: 0, drag: null };
+const tmpV = new THREE.Vector3();
+
+function currentLookTarget() {
+  if (mode === "seat" && !tween) {
+    camera.getWorldDirection(tmpV);
+    return camera.position.clone().add(tmpV.multiplyScalar(20));
+  }
+  return controls.target.clone();
+}
+function flyTo(pos, target, dur, fov, done) {
+  tween = {
+    fromP: camera.position.clone(), toP: pos.clone(),
+    fromT: currentLookTarget(), toT: target.clone(),
+    fromF: camera.fov, toF: fov,
+    t0: performance.now(), dur: dur * 1000, done,
+  };
+  controls.enabled = false;
+}
+function stepTween(now) {
+  if (!tween) return;
+  const k = Math.min(1, (now - tween.t0) / tween.dur);
+  const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+  camera.position.lerpVectors(tween.fromP, tween.toP, e);
+  const t = new THREE.Vector3().lerpVectors(tween.fromT, tween.toT, e);
+  controls.target.copy(t);
+  camera.lookAt(t);
+  camera.fov = tween.fromF + (tween.toF - tween.fromF) * e;
+  camera.updateProjectionMatrix();
+  if (k >= 1) { const d = tween.done; tween = null; if (d) d(); }
+}
+
+function sectorFocus(name) {
+  const l = bySector[name];
+  const c = new THREE.Vector3(
+    l.reduce((a, s) => a + s.wx, 0) / l.length,
+    l.reduce((a, s) => a + s.wy, 0) / l.length + 0.8,
+    l.reduce((a, s) => a + s.wz, 0) / l.length);
+  let nx = l.reduce((a, s) => a + s.nx, 0), nz = l.reduce((a, s) => a + s.nz, 0);
+  const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl;
+  const dist = INNER.has(name) ? 15 : 17;
+  const pos = new THREE.Vector3(c.x - nx * dist, c.y + (INNER.has(name) ? 6.5 : 7.5), c.z - nz * dist);
+  return { pos, target: c };
+}
+function eyeOf(s) { return new THREE.Vector3(s.wx, s.wy + 1.2, s.wz); }
+
+function applyLook() {
+  camera.rotation.set(look.pitch, look.yaw, 0, "YXZ");
+}
+function initLookFromCamera() {
+  camera.getWorldDirection(tmpV);
+  look.yaw = look.yaw0 = Math.atan2(-tmpV.x, -tmpV.z);
+  look.pitch = Math.asin(clamp(tmpV.y, -1, 1));
+  applyLook();
+}
+
+// ================= режимы =================
+const $ = id => document.getElementById(id);
+function setHint() {
+  $("hint").textContent = mode === "overview"
+    ? "Вращение — ЛКМ · приближение — колесо · клик по сектору — выбрать места"
+    : mode === "sector"
+      ? "Наведите на кресло и кликните — откроется вид с этого места"
+      : "Тяните мышью — осмотреться · колесо — приблизить · стрелки — соседние места · Esc — назад";
+}
+function setUi() {
+  $("info").classList.toggle("hidden", mode !== "overview");
+  $("tagLower").classList.toggle("hidden", mode === "seat");
+  $("tagUpper").classList.toggle("hidden", mode === "seat");
+  $("crumbs").classList.toggle("hidden", mode === "overview");
+  $("schemeBtn").classList.toggle("hidden", mode === "overview");
+  $("seatCard").classList.toggle("hidden", mode !== "seat");
+  $("backBtn").textContent = mode === "seat" ? "← К сектору" : "← К арене";
+  $("crumbTitle").textContent = currentSector ? `Сектор ${currentSector} · ${tierName(currentSector)}` : "";
+  if (mode === "overview") $("seatPanel").classList.remove("show");
+  Object.values(labelSprites).forEach(sp => (sp.visible = mode === "overview"));
+  setHint();
+}
+
+function enterOverview() {
+  mode = "overview"; currentSector = null; viewSeat = null; hoverSeat = null;
+  camera.near = 0.1; camera.updateProjectionMatrix();
+  const o = overviewPose();
+  setUi(); refreshAll();
+  flyTo(o.pos, o.target, 1.5, 42, () => { controls.enabled = true; controls.autoRotate = true; });
+}
+function enterSector(name) {
+  mode = "sector"; currentSector = name; viewSeat = null; hoverSector = null; hoverSeat = null;
+  controls.autoRotate = false;
+  camera.near = 0.1; camera.updateProjectionMatrix();
+  const f = sectorFocus(name);
+  setUi(); refreshAll();
+  flyTo(f.pos, f.target, 1.5, 42, () => { controls.enabled = true; });
+}
+function enterSeat(s) {
+  mode = "seat"; viewSeat = s; currentSector = s.sector; hoverSeat = null;
+  controls.autoRotate = false;
+  camera.near = 0.05; camera.updateProjectionMatrix();
+  setUi(); refreshAll(); updateSeatCard();
+  flyTo(eyeOf(s), new THREE.Vector3(0, 1.2, 0), 1.3, 66, () => { initLookFromCamera(); });
+}
+function backFromSeat() {
+  mode = "sector"; viewSeat = null;
+  camera.near = 0.1; camera.updateProjectionMatrix();
+  const f = sectorFocus(currentSector);
+  setUi(); refreshAll();
+  flyTo(f.pos, f.target, 1.3, 42, () => { controls.enabled = true; });
+}
+function goBack() {
+  if (mode === "seat") backFromSeat();
+  else if (mode === "sector") enterOverview();
+}
+
+// ================= карточка места и соседи =================
+function updateSeatCard() {
+  const s = viewSeat; if (!s) return;
+  const st = stateOf(s);
+  $("scTitle").textContent = `Сектор ${s.sector} · ряд ${s.row} · место ${s.seat}`;
+  $("scSub").textContent = `${tierName(s.sector)} · ${fmt(priceOf(s))} · ${STATE_TEXT[st].split(" (")[0]}`;
+  const b = $("scCart");
+  b.disabled = !(st === "free" || st === "selected");
+  b.textContent = st === "selected" ? "Убрать из корзины" : st === "free" ? `В корзину · ${fmt(priceOf(s))}` : "Недоступно";
+}
+function neighbor(s, dir) {
+  const row = rowSeats[s.sector + "|" + s.row] || [];
+  const i = row.indexOf(s);
+  if (dir === "L") return row[i + 1] || null;
+  if (dir === "R") return row[i - 1] || null;
+  const other = rowSeats[s.sector + "|" + (s.row + (dir === "F" ? -1 : 1))];
+  if (!other || !other.length) return null;
+  return other.reduce((best, o) => Math.abs(o.u - s.u) < Math.abs(best.u - s.u) ? o : best, other[0]);
+}
+function moveSeat(dir) {
+  if (mode !== "seat" || tween) return;
+  const n = neighbor(viewSeat, dir);
+  if (!n) { toast("Дальше мест нет"); return; }
+  viewSeat = n;
+  updateSeatCard();
+  flyTo(eyeOf(n), new THREE.Vector3(0, 1.2, 0), 0.7, camera.fov, () => initLookFromCamera());
+}
+
+// ================= ввод =================
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+function setMouse(e) {
+  const r = renderer.domElement.getBoundingClientRect();
+  mouse.x = ((e.clientX - r.left) / r.width) * 2 - 1;
+  mouse.y = -((e.clientY - r.top) / r.height) * 2 + 1;
+  raycaster.setFromCamera(mouse, camera);
+}
+function pickSectorAt() {
+  const h = raycaster.intersectObjects(sectorMeshes, false)[0];
+  return h ? h.object.userData.sector : null;
+}
+function pickSeatAt() {
+  const ray = raycaster.ray;
+  let best = null, bd = Infinity;
+  for (const s of bySector[currentSector]) {
+    tmpV.set(s.wx, s.wy + 0.55, s.wz);
+    if (ray.distanceSqToPoint(tmpV) < 0.26 * 0.26) {
+      const d = tmpV.distanceTo(ray.origin);
+      if (d < bd) { bd = d; best = s; }
+    }
+  }
+  return best;
+}
+function showInfo(name) {
+  const el = $("info");
+  if (!name) { el.innerHTML = "Наведите на сектор"; return; }
+  const st = sectorStats(name);
+  const free = seats.filter(s => s.sector === name && stateOf(s) === "free");
+  const from = free.length ? fmt(Math.min(...free.map(priceOf))) : "мест нет";
+  el.innerHTML = `<b>Сектор ${name}</b> · ${tierName(name)}<small>свободно ${st.free} из ${st.total} · от ${from}</small>`;
+}
+function setHoverSector(name) {
+  if (hoverSector === name) return;
+  if (hoverSector) { sectorMat[hoverSector].emissive.setHex(0); drawLabel(labelSprites[hoverSector], hoverSector, false); }
+  hoverSector = name;
+  if (name) { sectorMat[name].emissive.setHex(0x3a1a60); drawLabel(labelSprites[name], name, true); }
+  showInfo(name);
+  paintSeats();
+}
+function setHoverSeat(s, e) {
+  const tip = $("tooltip");
+  if (hoverSeat !== s) { hoverSeat = s; paintSeats(); }
+  if (!s) { tip.classList.add("hidden"); return; }
+  tip.classList.remove("hidden");
+  tip.textContent = `${s.sector} · ряд ${s.row} · место ${s.seat} · ${fmt(priceOf(s))} · ${STATE_TEXT[stateOf(s)].split(" (")[0]}`;
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - 300) + "px";
+  tip.style.top = e.clientY + 16 + "px";
+}
+
+const dom = renderer.domElement;
+let downAt = null, idleTimer = null;
+dom.addEventListener("pointermove", e => {
+  if (mode === "seat") {
+    if (look.drag && !tween) {
+      look.yaw = clamp(look.yaw + (e.clientX - look.drag.x) * 0.0045, look.yaw0 - 1.5, look.yaw0 + 1.5);
+      look.pitch = clamp(look.pitch + (e.clientY - look.drag.y) * 0.0045, -1.0, 0.8);
+      look.drag = { x: e.clientX, y: e.clientY };
+      applyLook();
+    }
+    return;
+  }
+  if (tween || e.buttons) return;
+  setMouse(e);
+  if (mode === "overview") {
+    const n = pickSectorAt();
+    setHoverSector(n);
+    dom.style.cursor = n ? "pointer" : "grab";
+  } else {
+    const s = pickSeatAt();
+    setHoverSeat(s, e);
+    dom.style.cursor = s ? "pointer" : "grab";
+  }
+});
+dom.addEventListener("pointerdown", e => {
+  downAt = { x: e.clientX, y: e.clientY };
+  if (mode === "seat") look.drag = { x: e.clientX, y: e.clientY };
+  if (mode === "overview") { controls.autoRotate = false; clearTimeout(idleTimer); }
+});
+dom.addEventListener("pointerup", e => {
+  look.drag = null;
+  if (mode === "overview") { clearTimeout(idleTimer); idleTimer = setTimeout(() => { if (mode === "overview") controls.autoRotate = true; }, 8000); }
+  if (!downAt || tween) return;
+  const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y);
+  downAt = null;
+  if (moved > 5) return;
+  setMouse(e);
+  if (mode === "overview") { const n = pickSectorAt(); if (n) enterSector(n); }
+  else if (mode === "sector") { const s = pickSeatAt(); if (s) { $("tooltip").classList.add("hidden"); enterSeat(s); } }
+});
+dom.addEventListener("pointerleave", () => { look.drag = null; $("tooltip").classList.add("hidden"); });
+dom.addEventListener("wheel", e => {
+  if (mode !== "seat" || tween) return;
+  e.preventDefault();
+  camera.fov = clamp(camera.fov + e.deltaY * 0.03, 28, 85);
+  camera.updateProjectionMatrix();
+}, { passive: false });
+window.addEventListener("keydown", e => {
+  if (e.key === "Escape") { if (!$("modal").classList.contains("hidden")) closeModal(); else goBack(); }
+  if (mode !== "seat") return;
+  const m = { ArrowLeft: "L", ArrowRight: "R", ArrowUp: "F", ArrowDown: "B" }[e.key];
+  if (m) { e.preventDefault(); moveSeat(m); }
+});
+
+// ================= цикл =================
+const clock = new THREE.Clock();
+function animate(now) {
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+  stepTween(now);
+  if (!tween) {
+    if (mode === "seat") applyLook();
+    else controls.update();
+  }
+  beams.forEach(b => {
+    const i = b.userData.i;
+    b.lookAt(Math.sin(t * 0.55 + i * 0.9) * 9, 0, Math.cos(t * 0.45 + i * 1.3) * 5);
+  });
+  ledLow.tex.offset.x = (t * 0.012) % 1;
+  ledUp.tex.offset.x = (-t * 0.012) % 1;
+  composer.render();
+}
+
+window.addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  composer.setSize(innerWidth, innerHeight);
+});
+
+// ================= 2D-схема сектора =================
+function renderSeats() {
+  if (!currentSector) return;
+  const list = bySector[currentSector];
+  const P = CONFIG.pad;
+  const minX = Math.min(...list.map(s => s.px)) - P.left, maxX = Math.max(...list.map(s => s.px)) + P.right;
+  const minY = Math.min(...list.map(s => s.py)) - P.top, maxY = Math.max(...list.map(s => s.py)) + P.bottom;
+  const w = maxX - minX, h = maxY - minY;
+  const rows = {};
+  list.forEach(s => (rows[s.row] ||= []).push(s));
+  let svg = `<svg class="map" xmlns="http://www.w3.org/2000/svg" width="${w * CONFIG.mapScale}" height="${h * CONFIG.mapScale}" viewBox="${minX} ${minY} ${w} ${h}">`;
+  for (const r of Object.keys(rows).map(Number).sort((a, b) => a - b)) {
+    const rs = rows[r];
+    const left = Math.min(...rs.map(s => s.px));
+    const y = rs.reduce((acc, s) => acc + s.py, 0) / rs.length;
+    svg += `<text class="rowlbl" x="${left - 90}" y="${y + 20}">Ряд ${r}</text>`;
+  }
+  for (const s of list) {
+    const st = stateOf(s);
+    svg += `<g class="seat ${st}" data-id="${s.id}"><title>${s.sector} · ряд ${s.row} · место ${s.seat} · ${fmt(priceOf(s))} · ${STATE_TEXT[st]}</title>` +
+      `<circle cx="${s.px}" cy="${s.py}" r="${CONFIG.seatR}"/>` +
+      `<text x="${s.px}" y="${s.py + CONFIG.seatFont * 0.35}">${s.seat}</text></g>`;
+  }
+  svg += `</svg>`;
+  $("map").innerHTML = svg;
+  const st = sectorStats(currentSector);
+  $("seatTitle").textContent = `Сектор ${currentSector} · свободно ${st.free} из ${st.total}`;
+}
+$("map").addEventListener("click", e => {
+  const g = e.target.closest("g.seat");
+  if (!g) return;
+  const s = byId.get(g.dataset.id), st = stateOf(s);
+  if (st === "free") {
+    if (selected.size >= CONFIG.maxSeats) { toast(`Не больше ${CONFIG.maxSeats} мест в одном заказе`); return; }
+    selected.add(s.id);
+  } else if (st === "selected") selected.delete(s.id);
+  else { toast(STATE_TEXT[st].charAt(0).toUpperCase() + STATE_TEXT[st].slice(1)); return; }
+  refreshAll();
+});
+$("schemeBtn").addEventListener("click", () => { renderSeats(); $("seatPanel").classList.toggle("show"); });
+$("panelClose").addEventListener("click", () => $("seatPanel").classList.remove("show"));
+
+// ================= корзина =================
+function toggleSeat(s) {
+  const st = stateOf(s);
+  if (st === "free") {
+    if (selected.size >= CONFIG.maxSeats) { toast(`Не больше ${CONFIG.maxSeats} мест в одном заказе`); return; }
+    selected.add(s.id);
+  } else if (st === "selected") selected.delete(s.id);
+  refreshAll();
+  updateSeatCard();
+}
+function renderCart() {
+  const items = [...selected].map(id => byId.get(id)).sort((a, b) => sectorSort(a.sector, b.sector) || a.row - b.row || a.seat - b.seat);
+  $("cartList").innerHTML = items.map(s =>
+    `<li><span>${s.sector} · ряд ${s.row} · место ${s.seat}</span><b>${fmt(priceOf(s))}</b><button data-remove="${s.id}" title="Убрать">×</button></li>`).join("");
+  $("cartCount").textContent = items.length;
+  $("cartTotal").textContent = fmt(items.reduce((acc, s) => acc + priceOf(s), 0));
+  $("cartEmpty").style.display = items.length ? "none" : "block";
+  $("checkout").disabled = items.length === 0;
+}
+function refreshLabels() {
+  const lf = fromPrice(true), uf = fromPrice(false);
+  $("tagLower").textContent = `НИЖНИЙ ЯРУС · от ${lf ? fmt(lf) : "—"}`;
+  $("tagUpper").textContent = `ВЕРХНИЙ ЯРУС · от ${uf ? fmt(uf) : "—"}`;
+  const key = `${lf}|${uf}`;
+  if (refreshLabels.key !== key) {
+    refreshLabels.key = key;
+    drawLed(ledLow, `${CONFIG.eventName.toUpperCase()}  ·  НИЖНИЙ ЯРУС ОТ ${lf ? fmt(lf) : "—"}`, "#3b0f6e", "#8a1fa8");
+    drawLed(ledUp, `ВЕРХНИЙ ЯРУС ОТ ${uf ? fmt(uf) : "—"}  ·  ${CONFIG.eventName.toUpperCase()}`, "#0f2a6e", "#1f63d8");
+  }
+}
+function refreshAll() {
+  paintSeats();
+  refreshLabels();
+  renderCart();
+  if ($("seatPanel").classList.contains("show")) renderSeats();
+}
+$("cartList").addEventListener("click", e => {
+  const b = e.target.closest("button[data-remove]");
+  if (!b) return;
+  selected.delete(b.dataset.remove);
+  refreshAll(); updateSeatCard();
+});
+$("cartToggle").addEventListener("click", () => $("cartDrawer").classList.toggle("hidden"));
+$("backBtn").addEventListener("click", goBack);
+$("scBack").addEventListener("click", backFromSeat);
+$("scCart").addEventListener("click", () => { if (viewSeat) toggleSeat(viewSeat); });
+$("nL").addEventListener("click", () => moveSeat("L"));
+$("nR").addEventListener("click", () => moveSeat("R"));
+$("nF").addEventListener("click", () => moveSeat("F"));
+$("nB").addEventListener("click", () => moveSeat("B"));
+$("reset").addEventListener("click", () => {
+  soldSet = new Set();
+  localStorage.removeItem(CONFIG.storageKey);
+  selected.clear();
+  refreshAll(); updateSeatCard();
+  toast("Демо сброшено");
+});
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove("show"), 2500);
+}
+
+// ================= оформление заказа (демо) =================
+function openCheckout() {
+  const items = [...selected].map(id => byId.get(id));
+  const total = items.reduce((acc, s) => acc + priceOf(s), 0);
+  const list = items.map(s => `${s.sector} · ряд ${s.row} · место ${s.seat} — ${fmt(priceOf(s))}`).join("<br>");
+  const body = $("modalBody");
+  body.innerHTML = `
+    <h2>Оформление заказа</h2>
+    <form id="form" novalidate>
+      <label for="fname">Имя и фамилия</label><input id="fname" autocomplete="name">
+      <label for="fphone">Телефон</label><input id="fphone" placeholder="+7 777 000 00 00" autocomplete="tel">
+      <label for="femail">E-mail (необязательно)</label><input id="femail" type="email" autocomplete="email">
+      <div class="summary">${list}<br><b>Итого: ${fmt(total)}</b></div>
+      <div class="err" id="ferr"></div>
+      <div class="actions">
+        <button type="button" class="btn" id="fcancel">Отмена</button>
+        <button type="submit" class="btn primary">Оплатить (демо)</button>
+      </div>
+    </form>`;
+  $("modal").classList.remove("hidden");
+  $("fcancel").onclick = closeModal;
+  $("form").onsubmit = e => {
+    e.preventDefault();
+    const name = $("fname").value.trim(), phone = $("fphone").value.trim();
+    if (name.length < 2) { $("ferr").textContent = "Укажите имя"; return; }
+    if (!/^\+?\d[\d\s()-]{9,}$/.test(phone)) { $("ferr").textContent = "Укажите телефон"; return; }
+    const orderId = "DEMO-" + Date.now().toString(36).toUpperCase();
+    items.forEach(s => soldSet.add(s.id));
+    localStorage.setItem(CONFIG.storageKey, JSON.stringify([...soldSet]));
+    selected.clear();
+    body.innerHTML = `
+      <h2>Заказ оформлен (демо)</h2>
+      <p>Номер заказа: <b>${orderId}</b></p>
+      <div class="summary">${list}<br><b>Итого: ${fmt(total)}</b></div>
+      <p style="font-size:13px;opacity:.7">Оплаты не было: места отмечены проданными только в этом браузере.</p>
+      <div class="actions"><button class="btn primary" id="fdone">Готово</button></div>`;
+    $("fdone").onclick = () => { closeModal(); refreshAll(); updateSeatCard(); };
+  };
+}
+function closeModal() { $("modal").classList.add("hidden"); }
+$("checkout").addEventListener("click", openCheckout);
+$("modal").addEventListener("click", e => { if (e.target.id === "modal") closeModal(); });
+
+// ================= старт =================
+$("eventName").textContent = CONFIG.eventName;
+$("venueName").textContent = CONFIG.venue;
+setUi();
+refreshAll();
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
