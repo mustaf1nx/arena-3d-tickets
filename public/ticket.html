@@ -23,6 +23,10 @@
   .status.valid { background: rgba(135,206,230,.16); border: 1px solid rgba(135,206,230,.6); color: #bfeaf7; }
   .status.used, .status.cancelled, .status.invalid { background: rgba(255,120,120,.14); border: 1px solid rgba(255,120,120,.6); color: #ffb8b8; }
   .hint { font-size: 13px; opacity: .7; text-align: center; margin: 14px 0 0; line-height: 1.45; }
+  .route { margin-top: 14px; padding-top: 12px; border-top: 1px dashed rgba(255,255,255,.2); font-size: 14px; }
+  .route-h { font-weight: 700; color: #87cee6; margin-bottom: 8px; }
+  .route ol { margin: 0; padding-left: 20px; line-height: 1.55; }
+  .route a { color: #87cee6; }
   .actions { display: flex; justify-content: center; margin-top: 16px; }
   button { font: inherit; font-size: 14px; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.28); border-radius: 999px; padding: 8px 18px; cursor: pointer; }
   @media print { body { background: #fff; color: #000; } .card { box-shadow: none; border-color: #999; background: #fff; color: #000; } .actions, .hint { display: none; } .label { color: #000; } .status.valid { background: #eef; color: #000; border-color: #999; } }
@@ -64,9 +68,17 @@
     const btn = el("button", null, "Печать билета");
     btn.type = "button";
     btn.addEventListener("click", () => window.print());
+    const sectorM = /^Сектор (\S+) ·/.exec(t.label || ""), vipM = /^(VIP \d)/.exec(t.label || "");
+    const schemeHref = sectorM ? `/arena?sector=${encodeURIComponent(sectorM[1])}` : vipM ? `/arena?vip=${encodeURIComponent(vipM[1])}` : "/arena";
+    const route = (t.route && t.route.length)
+      ? el("div", "route", el("div", "route-h", "Как дойти до места"), el("ol", null, ...t.route.map(s => el("li", null, s))),
+          el("a", null, ""))
+      : null;
+    if (route) { const a = route.querySelector("a"); a.href = schemeHref; a.textContent = "Открыть схему арены"; a.style.display = "inline-block"; a.style.marginTop = "10px"; }
     card.replaceChildren(top, img, el("div", "code", pretty(t.code)),
       row("Покупатель", t.holder), row("Заказ", t.orderId),
       el("div", "status " + cls, usedText),
+      ...(route ? [route] : []),
       el("p", "hint", "Каждый билет проходит на вход один раз. Сохраните эту страницу или скриншот."),
       el("div", "actions", btn));
   }

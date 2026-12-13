@@ -543,17 +543,93 @@
     if (view === "matches" && dirty && !confirm("Несохранённые изменения матча будут потеряны. Продолжить?")) return;
     if (view === "boards" && boardsDirty && !confirm("Несохранённые изменения бортов будут потеряны. Продолжить?")) return;
     if (view === "vip" && vipDirty && !confirm("Несохранённые изменения описаний лож будут потеряны. Продолжить?")) return;
+    if (view === "visit" && visitDirty && !confirm("Несохранённые изменения будут потеряны. Продолжить?")) return;
     view = v;
-    $("#navMatches").classList.toggle("active", v === "matches"); $("#navBoards").classList.toggle("active", v === "boards"); $("#navVip").classList.toggle("active", v === "vip");
-    $(".layout").classList.toggle("hidden", v !== "matches"); $("#boardsView").classList.toggle("hidden", v !== "boards"); $("#vipView").classList.toggle("hidden", v !== "vip");
+    $("#navMatches").classList.toggle("active", v === "matches"); $("#navBoards").classList.toggle("active", v === "boards"); $("#navVip").classList.toggle("active", v === "vip"); $("#navVisit").classList.toggle("active", v === "visit");
+    $(".layout").classList.toggle("hidden", v !== "matches"); $("#boardsView").classList.toggle("hidden", v !== "boards"); $("#vipView").classList.toggle("hidden", v !== "vip"); $("#visitView").classList.toggle("hidden", v !== "visit");
     cancelAnimationFrame(previewRaf);
     if (v === "vip") loadVip().catch(e => { if (e.message !== "unauthorized") toast(errText(e), true); });
+    if (v === "visit") loadVisit().catch(e => { if (e.message !== "unauthorized") toast(errText(e), true); });
     if (v === "boards") loadBoards().catch(e => { if (e.message !== "unauthorized") toast(errText(e), true); });
     else if (dirty) { /* остаёмся на текущем черновике матча */ }
   }
   $("#navMatches").addEventListener("click", () => setView("matches"));
   $("#navBoards").addEventListener("click", () => setView("boards"));
   $("#navVip").addEventListener("click", () => setView("vip"));
+  $("#navVisit").addEventListener("click", () => setView("visit"));
+
+  // ---------- раздел «Как пройти» ----------
+  let visitDraft = null, visitDirty = false, visitSaveBtn = null, visitMsg = null;
+  async function loadVisit() {
+    visitDraft = (await api("/api/admin/visit")).visit; visitDirty = false;
+    renderVisit();
+  }
+  function markVisitDirty() {
+    visitDirty = true;
+    if (visitMsg) { visitMsg.textContent = "Есть несохранённые изменения"; visitMsg.classList.add("dirty"); }
+    if (visitSaveBtn) visitSaveBtn.disabled = false;
+  }
+  function renderVisit() {
+    const root = $("#visitView"); root.replaceChildren();
+    const doors = h("input", { type: "text", maxlength: 120, value: visitDraft.doorsOpen, placeholder: "например: за 60 минут до начала матча" });
+    doors.addEventListener("input", () => { visitDraft.doorsOpen = doors.value; markVisitDirty(); });
+
+    const entBox = h("div");
+    const renderEnt = () => {
+      entBox.replaceChildren();
+      visitDraft.entrances.forEach((e, i) => {
+        const name = h("input", { type: "text", maxlength: 60, value: e.name, placeholder: "Название входа" });
+        name.addEventListener("input", () => { e.name = name.value; markVisitDirty(); });
+        const angle = h("input", { type: "number", min: 0, max: 359, value: e.angle, style: "width:90px" });
+        angle.addEventListener("input", () => { e.angle = Number(angle.value); markVisitDirty(); });
+        const secs = h("input", { type: "text", value: e.sectors.join(", "), placeholder: "A1, D4 или * для всех секторов" });
+        secs.addEventListener("input", () => { e.sectors = secs.value.split(/[,;]+/).map(s => s.trim()).filter(Boolean); markVisitDirty(); });
+        entBox.append(h("div", { class: "slide", style: "grid-template-columns:1fr 110px 1fr auto" },
+          h("div", { class: "ctl" }, h("div", { class: "line" }, name), h("div", { class: "line" }, h("span", { class: "hint" }, "Положение, градусов:"), angle)),
+          h("div", { class: "ctl" }, h("div", { class: "line" }, h("span", { class: "hint" }, "Сектора, которые ведёт этот вход:")), h("div", { class: "line" }, secs)),
+          h("div", {}, h("button", { class: "btn sm danger", onclick: () => { visitDraft.entrances.splice(i, 1); markVisitDirty(); renderEnt(); } }, "Убрать"))));
+      });
+      if (visitDraft.entrances.length < 8) entBox.append(h("button", { class: "btn sm", onclick: () => { visitDraft.entrances.push({ name: "Новый вход", angle: 0, sectors: ["*"] }); markVisitDirty(); renderEnt(); } }, "+ Добавить вход"));
+    };
+    renderEnt();
+
+    const rules = h("textarea", { class: "vt", maxlength: 2000 }); rules.value = visitDraft.rules.join("\n");
+    rules.addEventListener("input", () => { visitDraft.rules = rules.value.split("\n").map(s => s.trim()).filter(Boolean).slice(0, 12); markVisitDirty(); });
+
+    const actBox = h("div");
+    const renderActs = () => {
+      actBox.replaceChildren();
+      visitDraft.activities.forEach((a, i) => {
+        const title = h("input", { type: "text", maxlength: 60, value: a.title, placeholder: "Название" });
+        title.addEventListener("input", () => { a.title = title.value; markVisitDirty(); });
+        const text = h("input", { type: "text", maxlength: 200, value: a.text, placeholder: "Коротко, что там будет" });
+        text.addEventListener("input", () => { a.text = text.value; markVisitDirty(); });
+        actBox.append(h("div", { class: "slide", style: "grid-template-columns:1fr 1fr auto" },
+          h("div", { class: "ctl" }, h("div", { class: "line" }, title)), h("div", { class: "ctl" }, h("div", { class: "line" }, text)),
+          h("div", {}, h("button", { class: "btn sm danger", onclick: () => { visitDraft.activities.splice(i, 1); markVisitDirty(); renderActs(); } }, "Убрать"))));
+      });
+      if (visitDraft.activities.length < 8) actBox.append(h("button", { class: "btn sm", onclick: () => { visitDraft.activities.push({ title: "", text: "" }); markVisitDirty(); renderActs(); } }, "+ Добавить"));
+    };
+    renderActs();
+
+    visitMsg = h("span", { class: "msg" + (visitDirty ? " dirty" : "") }, visitDirty ? "Есть несохранённые изменения" : "Все изменения сохранены");
+    visitSaveBtn = h("button", { class: "btn primary", disabled: !visitDirty, onclick: saveVisit }, "Сохранить");
+    root.append(h("div", { class: "bview" },
+      h("h2", {}, "Как пройти и что на матче"),
+      h("p", { class: "hint" }, "Эти тексты видят покупатели на странице «Схема и как пройти» и в маршруте на своём билете. Названия входов и сектора задайте по своей арене: по ним маршрут подбирается для каждого места."),
+      h("div", { class: "card" }, h("h3", {}, "Время"), field("Двери открываются", doors, "Текст после слов «Двери открываются»")),
+      h("div", { class: "card" }, h("h3", {}, "Входы"), h("p", { class: "hint" }, "Положение на схеме: 0 — справа, 90 — спереди, 180 — слева, 270 — сзади. Сектора через запятую; * — вход для всех секторов. Если для сектора нет входа, маршрут покажет все входы."), entBox),
+      h("div", { class: "card" }, h("h3", {}, "Правила"), field("Правила, по одному в строке", rules, "До 12 пунктов")),
+      h("div", { class: "card" }, h("h3", {}, "Что будет на матче"), h("p", { class: "hint" }, "Это второстепенная часть страницы: фан-зоны, фаншоп, музыка и т. п."), actBox),
+      h("div", { class: "savebar", style: "margin: 20px -24px -90px" }, visitMsg, visitSaveBtn)));
+  }
+  async function saveVisit() {
+    visitSaveBtn.disabled = true;
+    try {
+      visitDraft = (await api("/api/admin/visit", { method: "PUT", body: JSON.stringify({ visit: visitDraft }) })).visit; visitDirty = false;
+      renderVisit(); toast("Сохранено. Страница «Как пройти» и маршруты на билетах обновятся");
+    } catch (e) { visitSaveBtn.disabled = false; toast(errText(e), true); }
+  }
 
   // ---------- описания VIP-лож ----------
   let vipDraft = null, vipDirty = false, vipSaveBtn = null, vipMsg = null;
@@ -735,7 +811,7 @@
     } catch (e) { boardsSaveBtn.disabled = false; toast(errText(e), true); }
   }
 
-  window.addEventListener("beforeunload", e => { if (dirty || boardsDirty || vipDirty) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("beforeunload", e => { if (dirty || boardsDirty || vipDirty || visitDirty) { e.preventDefault(); e.returnValue = ""; } });
 
   (async () => {
     try { await api("/api/admin/me"); await showApp(); } catch (_) { showLogin(); }

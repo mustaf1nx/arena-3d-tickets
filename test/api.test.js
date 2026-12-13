@@ -449,3 +449,50 @@ test("вход: второй матч, билет на чужой матч не 
   assert.equal(r.json.ticket.match.id, matchId);
   assert.equal((await call("DELETE", `/api/admin/matches/${other}`)).status, 200);
 });
+
+// ---------- схема арены и «Как пройти» ----------
+test("схема: сводка по секторам и ложам, закрытый сектор не продаётся", async () => {
+  const r = await call("GET", `/api/matches/${matchId}/sectors`, null, { cookie: false });
+  assert.equal(r.status, 200);
+  const names = require("../lib/logic").SECTOR_NAMES;
+  assert.deepEqual(Object.keys(r.json.sectors).sort(), [...names].sort());
+  for (const s of Object.values(r.json.sectors)) {
+    assert.ok(s.total > 0 && s.free <= s.total);
+    assert.ok(["lower", "upper"].includes(s.tier));
+    if (s.free) assert.ok(s.minPrice <= s.maxPrice);
+  }
+  assert.equal(Object.keys(r.json.vip).length, 4);
+  assert.equal(r.json.vip["VIP 1"].open, false);
+  assert.equal((await call("PUT", `/api/admin/matches/${matchId}`, { closedSectors: ["C8"] })).status, 200);
+  const r2 = await call("GET", `/api/matches/${matchId}/sectors`, null, { cookie: false });
+  assert.equal(r2.json.sectors.C8.closed, true);
+  assert.equal(r2.json.sectors.C8.free, 0);
+  await call("PUT", `/api/admin/matches/${matchId}`, { closedSectors: [] });
+});
+
+test("как пройти: текст читается всеми, правка только из админки, неизвестный сектор отклоняется", async () => {
+  const pub = await call("GET", "/api/visit", null, { cookie: false });
+  assert.equal(pub.status, 200);
+  assert.ok(pub.json.visit.entrances.length >= 1);
+  assert.equal((await call("PUT", "/api/admin/visit", { visit: { doorsOpen: "x" } }, { cookie: false })).status, 401);
+  const bad = await call("PUT", "/api/admin/visit", { visit: { entrances: [{ name: "Север", angle: 10, sectors: "Z9" }] } });
+  assert.equal(bad.status, 400);
+  const ok = await call("PUT", "/api/admin/visit", { visit: {
+    doorsOpen: "за 90 минут до начала",
+    entrances: [{ name: "Главный вход", angle: 90, sectors: ["*"] }, { name: "Западный вход", angle: 180, sectors: "D2, D4, VIP 2" }],
+    rules: ["Без алкоголя"], activities: [{ title: "Фан-зона", text: "Розыгрыши" }],
+  } });
+  assert.equal(ok.status, 200);
+  const after = await call("GET", "/api/visit", null, { cookie: false });
+  assert.equal(after.json.visit.entrances[1].name, "Западный вход");
+  assert.deepEqual(after.json.visit.entrances[1].sectors, ["D2", "D4", "VIP 2"]);
+});
+
+test("как пройти: маршрут на билете называет вход, ярус и место", async () => {
+  const [a] = ticketOrder.tickets;
+  const info = await call("GET", `/api/tickets/${a.code}`, null, { cookie: false });
+  assert.ok(Array.isArray(info.json.route) && info.json.route.length >= 2);
+  assert.match(info.json.route[0], /^Вход: /);
+  assert.ok(info.json.route.some(s => /Ряд \d+, место \d+/.test(s)));
+  assert.ok(info.json.route.some(s => /ярус/.test(s)));
+});

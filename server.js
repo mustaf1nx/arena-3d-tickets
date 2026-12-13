@@ -6,6 +6,7 @@ const L = require("./lib/logic");
 const B = require("./lib/boards");
 const VI = require("./lib/vipinfo");
 const T = require("./lib/tickets");
+const VIS = require("./lib/visit");
 const MAIL = require("./lib/mailer");
 const QRCode = require("qrcode");
 
@@ -21,7 +22,7 @@ if (!SESSION_SECRET) {
 if (!ADMIN_PASSWORD) console.warn("ADMIN_PASSWORD не задан: вход в админ-панель отключён");
 if (!STAFF_PASSWORD) console.warn("STAFF_PASSWORD не задан: сканер на входе отключён");
 
-let state = { matches: [], orders: [], boards: B.defaultBoards(), vipInfo: VI.defaultInfo() };
+let state = { matches: [], orders: [], boards: B.defaultBoards(), vipInfo: VI.defaultInfo(), visit: VIS.defaultVisit() };
 const mediaIds = new Map();   // id картинки -> время загрузки
 const mediaHas = id => mediaIds.has(id);
 const ticketIndex = new Map();     // код билета -> заказ
@@ -184,6 +185,29 @@ app.get("/api/matches/:id/state", (req, res) => {
   });
 });
 
+// доступность по секторам для схемы арены: сколько мест свободно и диапазон цен
+function sectorSummary(m) {
+  const sold = soldUnion(m), closed = new Set(m.closedSectors), out = {};
+  for (const n of L.SECTOR_NAMES) out[n] = { tier: L.SECTORS[n].tier, total: 0, free: 0, minPrice: null, maxPrice: null, closed: closed.has(n) };
+  L.SEATS.forEach((s, i) => {
+    const e = out[s.sector];
+    if (!e || s.flag) return;
+    e.total++;
+    if (closed.has(s.sector) || sold.has(i)) return;
+    const price = L.seatPrice(m, s);
+    e.free++;
+    e.minPrice = e.minPrice === null ? price : Math.min(e.minPrice, price);
+    e.maxPrice = e.maxPrice === null ? price : Math.max(e.maxPrice, price);
+  });
+  return { sectors: out, vip: publicVip(m) };
+}
+app.get("/api/matches/:id/sectors", (req, res) => {
+  const m = findMatch(req.params.id);
+  if (!m || m.status === "draft") return res.status(404).json({ error: "not_found" });
+  res.json(sectorSummary(m));
+});
+app.get("/api/visit", (req, res) => res.json({ visit: state.visit }));
+
 const PHONE_RE = /^\+?\d[\d\s()-]{9,19}$/;
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 
@@ -288,7 +312,8 @@ function ticketOf(code) {
 const ticketStatus = (o, tk) => (o.status === "cancelled" ? "cancelled" : tk.usedAt ? "used" : "valid");
 function ticketView({ o, t: tk, m }) {
   return {
-    code: tk.code, label: tk.label, status: ticketStatus(o, tk), usedAt: tk.usedAt, usedBy: tk.usedBy, orderId: o.id, holder: o.name,
+    code: tk.code, label: tk.label, status: ticketStatus(o, tk),
+    route: VIS.routeFor(state.visit, tk.label, sec => (L.SECTORS[sec] ? L.SECTORS[sec].tier : "upper")), usedAt: tk.usedAt, usedBy: tk.usedBy, orderId: o.id, holder: o.name,
     match: m ? { id: m.id, title: m.title, home: m.home, away: m.away, venue: m.venue, startsAt: m.startsAt } : null,
   };
 }
@@ -498,6 +523,15 @@ admin.get("/orders.csv", (req, res) => {
   res.set({ "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="orders.csv"' });
   res.send("\ufeff" + rows.map(r => r.map(csvCell).join(";")).join("\r\n"));
 });
+admin.get("/visit", (req, res) => res.json({ visit: state.visit, sectors: [...L.SECTOR_NAMES, ...L.VIP_NAMES] }));
+admin.put("/visit", async (req, res) => {
+  const { errors, visit } = VIS.cleanVisit((req.body || {}).visit, state.visit, [...L.SECTOR_NAMES, ...L.VIP_NAMES]);
+  if (errors.length) return res.status(400).json({ error: "validation", details: errors });
+  const old = state.visit;
+  state.visit = visit;
+  if (!await persist(res, null, () => { state.visit = old; })) return;
+  res.json({ visit });
+});
 admin.get("/vip-info", (req, res) => res.json({ boxes: state.vipInfo }));
 admin.put("/vip-info", async (req, res) => {
   const { errors, info } = VI.cleanInfo((req.body || {}).boxes, state.vipInfo, mediaHas);
@@ -566,6 +600,7 @@ async function main() {
     for (const o of state.orders) if (!o.tickets) o.tickets = T.issueTickets(o, TICKET_SECRET);
     await store.save(state);
   }
+  if (!state.visit) { state.visit = VIS.defaultVisit(); await store.save(state); }
   if (!state.vipInfo) { state.vipInfo = VI.defaultInfo(); await store.save(state); }
   for (const m of state.matches) {
     if (m.awayLogo === undefined) m.awayLogo = null;

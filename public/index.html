@@ -144,6 +144,7 @@
     <span id="venueName"></span>
     <div class="demo-tag">прототип · оплата не проводится</div>
   </div>
+  <a class="btn" href="/arena" style="display:inline-flex;align-items:center;text-decoration:none">Схема и как пройти</a>
   <button class="btn" id="lightBtn"></button>
   <select class="btn hidden" id="matchSelect" aria-label="Матч"></select>
 </header>
@@ -1762,6 +1763,11 @@ renderHeader();
 setUi();
 refreshAll();
 requestAnimationFrame(animate);
+{
+  const q = new URLSearchParams(location.search), vipName = q.get("vip"), sectorName = q.get("sector");
+  if (vipName && VIP_NAMES.includes(vipName)) setTimeout(() => openVip(vipName), 400);
+  else if (sectorName && bySector[sectorName]) setTimeout(() => enterSector(sectorName), 400);
+}
 window.__app = { get mode() { return mode; }, seats, byId, selected, stateOf, enterSector, enterSeat, getState: () => STATE, getMatch: () => MATCH, openVip, toggleVipSeat, toggleVipWhole, vipSeatObj, vipSel, VIPBOX, camera };
 </script>
 </body>
