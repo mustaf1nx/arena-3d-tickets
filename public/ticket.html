@@ -69,12 +69,12 @@
     btn.type = "button";
     btn.addEventListener("click", () => window.print());
     const sectorM = /^Сектор (\S+) ·/.exec(t.label || ""), vipM = /^(VIP \d)/.exec(t.label || "");
-    const schemeHref = sectorM ? `/arena?sector=${encodeURIComponent(sectorM[1])}` : vipM ? `/arena?vip=${encodeURIComponent(vipM[1])}` : "/arena";
+    const schemeHref = sectorM ? `/arena?sector=${encodeURIComponent(sectorM[1])}&route=1` : vipM ? `/arena?vip=${encodeURIComponent(vipM[1])}&route=1` : "/arena";
     const route = (t.route && t.route.length)
       ? el("div", "route", el("div", "route-h", "Как дойти до места"), el("ol", null, ...t.route.map(s => el("li", null, s))),
           el("a", null, ""))
       : null;
-    if (route) { const a = route.querySelector("a"); a.href = schemeHref; a.textContent = "Открыть схему арены"; a.style.display = "inline-block"; a.style.marginTop = "10px"; }
+    if (route) { const a = route.querySelector("a"); a.href = schemeHref; a.textContent = "Показать путь на схеме арены"; a.style.display = "inline-block"; a.style.marginTop = "10px"; }
     card.replaceChildren(top, img, el("div", "code", pretty(t.code)),
       row("Покупатель", t.holder), row("Заказ", t.orderId),
       el("div", "status " + cls, usedText),

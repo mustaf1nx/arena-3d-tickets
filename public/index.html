@@ -243,6 +243,7 @@
 <script src="seats-data.js"></script>
 <script src="layout-data.js"></script>
 <script src="boards.js"></script>
+<script src="mascot.js"></script>
 <script type="module">
 const showFatal = msg => {
   const d = document.createElement("div");
@@ -553,10 +554,12 @@ function drawScoreboard() {
 }
 drawScoreboard();
 Boards.fontReady.then(drawScoreboard);
-const sbFace = new THREE.MeshBasicMaterial({ map: sbTex, toneMapped: false });
-const sbDark = new THREE.MeshStandardMaterial({ color: 0x20202a, roughness: 0.5, metalness: 0.7 });
+// куб в прозрачном проходе с renderOrder выше подписей: подписи секторов не лезут поверх него
+const sbFace = new THREE.MeshBasicMaterial({ map: sbTex, toneMapped: false, transparent: true, opacity: 1 });
+const sbDark = new THREE.MeshStandardMaterial({ color: 0x20202a, roughness: 0.5, metalness: 0.7, transparent: true, opacity: 1 });
 const scoreboard = new THREE.Mesh(new THREE.BoxGeometry(8.6, 3.0, 8.6), [sbFace, sbFace, sbDark, sbDark, sbFace, sbFace]);
 scoreboard.position.set(0, 15.5, 0);
+scoreboard.renderOrder = 20;
 scene.add(scoreboard);
 {
   const pts = [];
@@ -809,6 +812,45 @@ function ribbon(loop, y0, y1, tileAspect, texW = 1024) {
 const ledLow = ribbon(octLoop(21.7 * Q, 13.9 * Q, 3.0 * Q), 0.05, 1.05, Boards.W / Boards.H, Boards.W);
 const boardPlayer = new Boards.BoardPlayer(ledLow.c);
 boardPlayer.setData(BOARDS);
+
+// судейский стол и скамейки запасных: у края паркета перед секторами B
+const benchSeats = [];
+{
+  const zEdge = FLOOR.d / 2 + 1.1;
+  const mat = (color, o = {}) => new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.6 }, o));
+  const tableTop = mat(0x14193a), tableFront = mat(0x1e63d6), chairMat = mat(0x22262f), seatBlue = mat(0x2a6be0), white = mat(0xf2f4f8), screen = new THREE.MeshBasicMaterial({ color: 0x87cee6, toneMapped: false });
+  const table = new THREE.Group();
+  const top = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.06, 0.8), tableTop); top.position.y = 0.76; table.add(top);
+  const front = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.72, 0.04), tableFront); front.position.set(0, 0.38, -0.4); table.add(front);
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.12, 0.02), white); strip.position.set(0, 0.55, -0.43); table.add(strip);
+  [-1.4, 0, 1.4].forEach(x => {
+    const mon = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.03), screen); mon.position.set(x, 0.95, 0.05); mon.rotation.x = -0.25; table.add(mon);
+    const ch = new THREE.Group();
+    const s = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.06, 0.44), chairMat); s.position.y = 0.46; ch.add(s);
+    const b = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.5, 0.05), chairMat); b.position.set(0, 0.72, 0.21); ch.add(b);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.44), chairMat); leg.position.y = 0.22; ch.add(leg);
+    ch.position.set(x, 0, 0.75); table.add(ch);
+  });
+  table.position.set(0, 0, zEdge); scene.add(table);
+  [-1, 1].forEach(side => {
+    const bench = new THREE.Group();
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.08, 0.5), chairMat); frame.position.y = 0.38; bench.add(frame);
+    const backRail = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.5, 0.05), chairMat); backRail.position.set(0, 0.7, 0.25); bench.add(backRail);
+    for (let i = 0; i < 8; i++) {
+      const x = -2.27 + i * 0.65;
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.07, 0.44), seatBlue); seat.position.set(x, 0.45, 0); bench.add(seat);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.42, 0.06), seatBlue); back.position.set(x, 0.72, 0.21); bench.add(back);
+      benchSeats.push({ x: side * 6.0 + x, z: zEdge + 0.15, y: 0.47, face: Math.PI });
+    }
+    [-2.4, 2.4].forEach(x => { const l = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.38, 0.45), chairMat); l.position.set(x, 0.19, 0); bench.add(l); });
+    bench.position.set(side * 6.0, 0, zEdge + 0.15);
+    scene.add(bench);
+  });
+}
+
+// маскот «Көксерек»
+const mascot = window.FCMascot ? window.FCMascot.create(THREE, { scale: 1.05, court: { hx: FLOOR.w / 2 - 2.5, hz: FLOOR.d / 2 - 1.5 }, benches: benchSeats, logoUrl: "logo-192.png" }) : null;
+if (mascot) scene.add(mascot.group);
 
 // подписи секторов
 const labelSprites = {};
@@ -1466,9 +1508,12 @@ window.addEventListener("keydown", e => {
 
 // ================= цикл =================
 const clock = new THREE.Clock();
+let prevT = 0;
 function animate(now) {
   requestAnimationFrame(animate);
   const t = clock.getElapsedTime();
+  if (mascot) mascot.update(t - prevT, t, camera);
+  prevT = t;
   stepTween(now);
   if (!tween) {
     if (mode === "seat") applyLook();
@@ -1768,7 +1813,7 @@ requestAnimationFrame(animate);
   if (vipName && VIP_NAMES.includes(vipName)) setTimeout(() => openVip(vipName), 400);
   else if (sectorName && bySector[sectorName]) setTimeout(() => enterSector(sectorName), 400);
 }
-window.__app = { get mode() { return mode; }, seats, byId, selected, stateOf, enterSector, enterSeat, getState: () => STATE, getMatch: () => MATCH, openVip, toggleVipSeat, toggleVipWhole, vipSeatObj, vipSel, VIPBOX, camera };
+window.__app = { get mode() { return mode; }, seats, byId, selected, stateOf, enterSector, enterSeat, getState: () => STATE, getMatch: () => MATCH, openVip, toggleVipSeat, toggleVipWhole, vipSeatObj, vipSel, VIPBOX, camera, controls, mascot };
 </script>
 </body>
 </html>

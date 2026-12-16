@@ -80,13 +80,14 @@
       awayLogo: m.awayLogo || null, cubeImage: m.cubeImage || null, cubeInfo: m.cubeInfo !== false,
       tiers: m.tiers.map(t => ({ ...t })), sectorPrices: { ...m.sectorPrices },
       vip: JSON.parse(JSON.stringify(m.vip || {})),
+      activities: JSON.parse(JSON.stringify(m.activities || [])),
     };
   }
   const payload = () => ({
     title: draft.title, home: draft.home, away: draft.away, venue: draft.venue, startsAt: draft.startsAt, status: draft.status,
     demoFill: draft.demoFill, maxSeatsPerOrder: draft.maxSeatsPerOrder, closedSectors: [...draft.closed],
     awayLogo: draft.awayLogo, cubeImage: draft.cubeImage, cubeInfo: draft.cubeInfo,
-    tiers: draft.tiers, sectorPrices: draft.sectorPrices, vip: draft.vip,
+    tiers: draft.tiers, sectorPrices: draft.sectorPrices, vip: draft.vip, activities: draft.activities,
   });
   function markDirty() {
     dirty = true;
@@ -143,11 +144,12 @@
         stat(money(st.revenue), "Выручка"),
         stat(st.orders, "Заказов"),
         st.soldDemo ? stat(st.soldDemo, "Демо-места (условно проданные)") : null),
-      h("div", { class: "tabs" }, ...[["main", "Основное"], ["prices", "Секторы и цены"], ["vip", "VIP-ложи"], ["orders", "Заказы"]].map(([k, label]) =>
+      h("div", { class: "tabs" }, ...[["main", "Основное"], ["prices", "Секторы и цены"], ["vip", "VIP-ложи"], ["acts", "Активности"], ["orders", "Заказы"]].map(([k, label]) =>
         h("button", { class: "tab" + (tab === k ? " active" : ""), onclick: () => { tab = k; render(); } }, label))));
     if (tab === "main") main.append(mainTab());
     else if (tab === "prices") main.append(pricesTab());
     else if (tab === "vip") main.append(vipTab());
+    else if (tab === "acts") main.append(activitiesTab());
     else main.append(ordersTab());
     if (tab !== "orders") {
       saveMsg = h("span", { class: "msg" + (dirty ? " dirty" : "") }, dirty ? "Есть несохранённые изменения" : "Все изменения сохранены");
@@ -494,6 +496,109 @@
   }
   // ---------- вкладка «VIP-ложи» ----------
   const VIP_MODE = { both: "По местам или целиком", seats: "Только по местам", whole: "Только целиком" };
+  // ---------- вкладка «Активности»: схема с перетаскиванием ----------
+  let actLevel = 0, actSel = null, visitCache = null;
+  function activitiesTab() {
+    const V = window.VENUE, HM = window.HALL_MAP, SVG = "http://www.w3.org/2000/svg";
+    const kinds = meta.activityKinds || {};
+    const acts = draft.activities;
+    const s = (tag, attrs = {}, ...kids) => sv(tag, attrs, ...kids);
+    const P = (x, z) => `${z.toFixed(2)},${(-x).toFixed(2)}`;      // мир -> SVG: сторона A сверху, B справа
+    const svg = s("svg", { class: "actmap", viewBox: "-56 -60 112 120" });
+    svg.append(s("polygon", { points: V.outline(3).map(([x, z]) => P(x, z)).join(" "), fill: "#16205a", stroke: "#87cee6", "stroke-width": 0.4 }));
+    V.WINGS.forEach(w => svg.append(s("rect", { x: Math.min(w.z0, w.z1), y: -w.x1, width: Math.abs(w.z1 - w.z0), height: w.x1 - w.x0, fill: "#16205a", stroke: "#87cee6", "stroke-width": 0.4 })));
+    for (const [name, poly] of Object.entries(HM.sectors)) {
+      const sec = (meta.sectors || []).find(x => x.name === name);
+      svg.append(s("polygon", { points: poly.map(([x, z]) => P(x, z)).join(" "), fill: sec && sec.tier === "lower" ? "#3b5bb0" : "#2c437f", stroke: "#0b1030", "stroke-width": 0.2 }));
+    }
+    svg.append(s("rect", { x: -HM.court[1] / 2, y: -HM.court[0] / 2, width: HM.court[1], height: HM.court[0], fill: "#c9955b", opacity: 0.85 }));
+    V.VOMS.forEach(([x, z]) => svg.append(s("circle", { cx: z, cy: -x, r: 0.9, fill: "#0b0f22", stroke: "#87cee6", "stroke-width": 0.3 })));
+    V.STAIRS.forEach(deg => { const [x, z] = V.at(deg, V.midR(deg)); svg.append(s("rect", { x: z - 1.6, y: -x - 1.6, width: 3.2, height: 3.2, fill: "none", stroke: "#87cee6", "stroke-width": 0.35, "stroke-dasharray": "0.6 0.4" })); });
+    [["A", 0], ["B", 90], ["C", 180], ["D", 270]].forEach(([t, deg]) => { const [x, z] = V.at(deg, V.wallR(deg) + 4); svg.append(s("text", { x: z, y: -x + 1, class: "lbl", "text-anchor": "middle" }, t)); });
+    const gates = s("g"); svg.append(gates);
+    const drawGates = vis => (vis.entrances || []).forEach(e => { const [x, z] = V.at(e.angle, V.wallR(e.angle) + 1.2); gates.append(s("rect", { x: z - 3, y: -x - 1, width: 6, height: 2, rx: 0.6, fill: "#87cee6" })); });
+    if (visitCache) drawGates(visitCache);
+    else api("/api/admin/visit").then(r => { visitCache = r.visit; drawGates(visitCache); }).catch(() => {});
+
+    const pinLayer = s("g"); svg.append(pinLayer);
+    const rows = new Map();
+    function drawPins() {
+      pinLayer.replaceChildren();
+      acts.forEach(a => {
+        const active = !actLevel || a.level === actLevel, on = actSel === a;
+        const g = s("g", { class: "pin", transform: `translate(${a.z} ${-a.x})`, opacity: active ? 1 : 0.22 });
+        g.append(s("circle", { r: on ? 2.6 : 2.1, fill: a.level === 2 ? "#f0c179" : "#87cee6", stroke: on ? "#ffffff" : "#0a1230", "stroke-width": on ? 0.6 : 0.35 }));
+        g.append(s("text", { "text-anchor": "middle", y: 0.85, fill: "#0a1230" }, a.kind === "food" ? "Е" : String(a.num)));
+        g.append(s("title", {}, `${a.num}. ${a.title}`));
+        if (active) g.addEventListener("pointerdown", e => startDrag(e, a, g));
+        pinLayer.append(g);
+      });
+    }
+    let drag = null;
+    const toWorld = e => { const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; const p = pt.matrixTransform(svg.getScreenCTM().inverse()); return { x: -p.y, z: p.x }; };
+    function startDrag(e, a, g) {
+      e.preventDefault(); select(a);
+      drag = { a, g }; g.classList.add("drag"); svg.setPointerCapture(e.pointerId);
+    }
+    svg.addEventListener("pointermove", e => {
+      if (!drag) return;
+      const w = toWorld(e);
+      drag.a.x = Math.round(Math.max(-60, Math.min(60, w.x)) * 10) / 10;
+      drag.a.z = Math.round(Math.max(-60, Math.min(60, w.z)) * 10) / 10;
+      drag.g.setAttribute("transform", `translate(${drag.a.z} ${-drag.a.x})`);
+    });
+    const endDrag = () => { if (!drag) return; drag.g.classList.remove("drag"); drag = null; markDirty(); drawPins(); };
+    svg.addEventListener("pointerup", endDrag); svg.addEventListener("pointercancel", endDrag);
+
+    const list = h("div", { class: "actlist" });
+    function select(a) {
+      actSel = a; drawPins();
+      rows.forEach((el, x) => el.classList.toggle("on", x === a));
+      const el = rows.get(a); if (el) el.scrollIntoView({ block: "nearest" });
+    }
+    function drawList() {
+      list.replaceChildren(); rows.clear();
+      [...acts].sort((x, y) => x.level - y.level || x.num - y.num).forEach(a => {
+        if (actLevel && a.level !== actLevel) return;
+        const num = h("input", { type: "number", min: 1, max: 99, value: a.num });
+        num.addEventListener("input", () => { a.num = Number(num.value); markDirty(); drawPins(); });
+        const title = h("input", { type: "text", maxlength: 60, value: a.title, placeholder: "Название" });
+        title.addEventListener("input", () => { a.title = title.value; markDirty(); });
+        const text = h("input", { type: "text", maxlength: 200, value: a.text || "", placeholder: "Описание (необязательно)" });
+        text.addEventListener("input", () => { a.text = text.value; markDirty(); });
+        const lvl = h("select", {}, h("option", { value: 1 }, "1 этаж"), h("option", { value: 2 }, "2 этаж")); lvl.value = String(a.level);
+        lvl.addEventListener("change", () => { a.level = Number(lvl.value); markDirty(); drawPins(); drawList(); });
+        const kind = h("select", {}, ...Object.entries(kinds).map(([k, l]) => h("option", { value: k }, l))); kind.value = a.kind;
+        kind.addEventListener("change", () => { a.kind = kind.value; markDirty(); drawPins(); });
+        const rot = h("input", { type: "number", min: 0, max: 359, step: 15, value: a.rot || 0, title: "Поворот модели, градусов", style: "max-width:80px;flex:0 0 80px" });
+        rot.addEventListener("input", () => { a.rot = Number(rot.value) || 0; markDirty(); });
+        const del = h("button", { class: "btn sm danger", onclick: () => { acts.splice(acts.indexOf(a), 1); if (actSel === a) actSel = null; markDirty(); drawPins(); drawList(); } }, "Убрать");
+        const row = h("div", { class: "actrow" + (actSel === a ? " on" : "") }, num, title, h("div", { class: "r2" }, lvl, kind, rot, del), h("div", { class: "r2" }, text));
+        row.addEventListener("focusin", () => { if (actSel !== a) { actSel = a; drawPins(); rows.forEach((el, x) => el.classList.toggle("on", x === a)); } });
+        rows.set(a, row); list.append(row);
+      });
+      if (!list.children.length) list.append(h("p", { class: "hint" }, "Активностей нет. Добавьте первую кнопкой выше."));
+    }
+    const filter = h("div", { class: "tabs", style: "margin:0" }, ...[[0, "Оба этажа"], [1, "1 этаж"], [2, "2 этаж"]].map(([v, l]) =>
+      h("button", { class: "tab" + (actLevel === v ? " active" : ""), onclick: () => { actLevel = v; render(); } }, l)));
+    const add = h("button", { class: "btn sm", onclick: () => {
+      const num = Math.min(99, Math.max(0, ...acts.map(x => Number(x.num) || 0)) + 1);
+      const level = actLevel || 1, deg = 300, [x, z] = V.at(deg, V.midR(deg));
+      const a = { num, title: "Новая активность", text: "", level, kind: "stand", x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10, rot: 0 };
+      acts.push(a); actSel = a; markDirty(); drawPins(); drawList(); select(a);
+    } }, "+ Добавить");
+    const reset = h("button", { class: "btn sm", onclick: () => {
+      if (!confirm("Заменить список активностей этого матча стандартным (27 точек из карт матча + фудкорт)?")) return;
+      acts.splice(0, acts.length, ...JSON.parse(JSON.stringify(meta.defaultActivities || []))); actSel = null; markDirty(); drawPins(); drawList();
+    } }, "Стандартный список");
+    drawPins(); drawList();
+    return h("div", { class: "card" },
+      h("h3", {}, "Активности вокруг трибун на этот матч"),
+      h("p", { class: "hint" }, "Перетаскивайте номера по схеме. Голубые — 1 этаж (фойе), золотые — 2 этаж (вокруг трибун). Сторона A сверху. Тёмные кружки — входы на трибуны, пунктир — лестницы, голубые полоски — входы в здание. Изменения попадут на сайт после «Сохранить»."),
+      h("div", { class: "tools", style: "margin-bottom:10px" }, filter, add, reset),
+      h("div", { class: "actwrap" }, svg, list));
+  }
+
   function vipTab() {
     const sold = matchById(current).stats.bySector || {};
     const cards = ["VIP 1", "VIP 2", "VIP 3", "VIP 4"].map(name => {
@@ -596,44 +701,15 @@
     const rules = h("textarea", { class: "vt", maxlength: 2000 }); rules.value = visitDraft.rules.join("\n");
     rules.addEventListener("input", () => { visitDraft.rules = rules.value.split("\n").map(s => s.trim()).filter(Boolean).slice(0, 12); markVisitDirty(); });
 
-    const actBox = h("div");
-    const renderActs = () => {
-      actBox.replaceChildren();
-      visitDraft.activities.forEach((a, i) => {
-        const num = h("input", { type: "number", min: 1, max: 99, value: a.num, style: "width:80px" });
-        num.addEventListener("input", () => { a.num = Number(num.value); markVisitDirty(); });
-        const title = h("input", { type: "text", maxlength: 60, value: a.title, placeholder: "Название" });
-        title.addEventListener("input", () => { a.title = title.value; markVisitDirty(); });
-        const text = h("input", { type: "text", maxlength: 200, value: a.text || "", placeholder: "Описание (необязательно)" });
-        text.addEventListener("input", () => { a.text = text.value; markVisitDirty(); });
-        const angle = h("input", { type: "number", min: 0, max: 359, value: a.angle ?? "", placeholder: "не на схеме", style: "width:130px" });
-        angle.addEventListener("input", () => { a.angle = angle.value === "" ? null : Number(angle.value); markVisitDirty(); });
-        const levelSel = h("select", {}, h("option", { value: 1 }, "1 этаж"), h("option", { value: 2 }, "2 этаж"));
-        levelSel.value = String(a.level === 2 ? 2 : 1);
-        levelSel.addEventListener("change", () => { a.level = Number(levelSel.value); markVisitDirty(); });
-        actBox.append(h("div", { class: "slide", style: "grid-template-columns:80px 1fr 150px 130px auto" },
-          h("div", { class: "ctl" }, h("div", { class: "line" }, h("span", { class: "hint" }, "Номер:")), h("div", { class: "line" }, num)),
-          h("div", { class: "ctl" }, h("div", { class: "line" }, title), h("div", { class: "line" }, text)),
-          h("div", { class: "ctl" }, h("div", { class: "line" }, h("span", { class: "hint" }, "Градусов на схеме:")), h("div", { class: "line" }, angle)),
-          h("div", { class: "ctl" }, h("div", { class: "line" }, h("span", { class: "hint" }, "Этаж:")), h("div", { class: "line" }, levelSel)),
-          h("div", {}, h("button", { class: "btn sm danger", onclick: () => { visitDraft.activities.splice(i, 1); markVisitDirty(); renderActs(); } }, "Убрать"))));
-      });
-      if (visitDraft.activities.length < 60) actBox.append(h("button", { class: "btn sm", onclick: () => {
-        const next = Math.max(0, ...visitDraft.activities.map(x => Number(x.num) || 0)) + 1;
-        visitDraft.activities.push({ num: Math.min(99, next), title: "", text: "", angle: null }); markVisitDirty(); renderActs();
-      } }, "+ Добавить"));
-    };
-    renderActs();
-
     visitMsg = h("span", { class: "msg" + (visitDirty ? " dirty" : "") }, visitDirty ? "Есть несохранённые изменения" : "Все изменения сохранены");
     visitSaveBtn = h("button", { class: "btn primary", disabled: !visitDirty, onclick: saveVisit }, "Сохранить");
     root.append(h("div", { class: "bview" },
       h("h2", {}, "Как пройти и что на матче"),
       h("p", { class: "hint" }, "Эти тексты видят покупатели на странице «Схема и как пройти» и в маршруте на своём билете. Названия входов и сектора задайте по своей арене: по ним маршрут подбирается для каждого места."),
       h("div", { class: "card" }, h("h3", {}, "Время"), field("Двери открываются", doors, "Текст после слов «Двери открываются»")),
-      h("div", { class: "card" }, h("h3", {}, "Входы"), h("p", { class: "hint" }, "Положение на схеме: 0 — справа, 90 — спереди, 180 — слева, 270 — сзади. Сектора через запятую; * — вход для всех секторов. Если для сектора нет входа, маршрут покажет все входы."), entBox),
+      h("div", { class: "card" }, h("h3", {}, "Входы"), h("p", { class: "hint" }, "Положение входа: 0 — торец со стороны A, 180 — торец со стороны C (входы в торцах арены), 90 — сторона B, 270 — сторона D. Сектора через запятую; * — вход для всех секторов. Если для сектора нет входа, маршрут покажет все входы."), entBox),
       h("div", { class: "card" }, h("h3", {}, "Правила"), field("Правила, по одному в строке", rules, "До 12 пунктов")),
-      h("div", { class: "card" }, h("h3", {}, "Что будет на матче"), h("p", { class: "hint" }, "Вокруг трибун, на фойе. Номер — как на плане. Градусы — направление от центра арены: 0 — справа, 90 — спереди, 180 — слева, 270 — сзади. Без градусов точка есть в списке, но не на схеме."), actBox),
+      h("div", { class: "card" }, h("h3", {}, "Что будет на матче"), h("p", { class: "hint" }, "Активности задаются у каждого матча отдельно: Матчи → вкладка «Активности», там их можно перетаскивать по схеме.")),
       h("div", { class: "savebar", style: "margin: 20px -24px -90px" }, visitMsg, visitSaveBtn)));
   }
   async function saveVisit() {

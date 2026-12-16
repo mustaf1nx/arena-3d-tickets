@@ -497,28 +497,35 @@ test("как пройти: маршрут на билете называет в�
   assert.ok(info.json.route.some(s => /ярус/.test(s)));
 });
 
-test("активности вокруг трибун: по умолчанию 27 точек с номерами и положением", () => {
-  const acts = require("../lib/visit").defaultVisit().activities;
-  assert.equal(acts.length, 27);
-  const nums = acts.map(a => a.num);
-  assert.equal(new Set(nums).size, nums.length, "номера уникальны");
-  assert.ok(acts.every(a => Number.isInteger(a.angle) && a.angle >= 0 && a.angle <= 359));
-  assert.ok(acts.some(a => a.title === "Автомобиль Haval" && a.num === 4));
-  assert.equal(acts.filter(a => a.level === 1).length, 13, "на 1 этаже 13 точек");
-  assert.equal(acts.filter(a => a.level === 2).length, 14, "на 2 этаже 14 точек");
+test("активности: у матча по умолчанию 27 точек с карт и фудкорт, у каждой этаж, вид и координаты", async () => {
+  const r = await call("GET", `/api/matches/${matchId}/activities`, null, { cookie: false });
+  assert.equal(r.status, 200);
+  const acts = r.json.activities;
+  assert.equal(acts.length, 28);
+  assert.equal(new Set(acts.map(a => a.num)).size, 28, "номера уникальны");
+  assert.equal(acts.filter(a => a.level === 1).length, 13);
+  assert.equal(acts.filter(a => a.level === 2).length, 15);
+  assert.ok(acts.every(a => Number.isFinite(a.x) && Number.isFinite(a.z) && r.json.kinds[a.kind]));
+  assert.equal(acts.find(a => a.num === 4).kind, "car");
+  assert.equal(acts.find(a => a.num === 17).kind, "board", "«раскрасок» — не напитки");
+  assert.ok(acts.some(a => a.kind === "food" && a.level === 2));
 });
 
-test("активности: дубли номеров и неверное положение отклоняются, сохранение без положения работает", async () => {
-  const dup = await call("PUT", "/api/admin/visit", { visit: { activities: [{ num: 3, title: "А" }, { num: 3, title: "Б" }] } });
-  assert.equal(dup.status, 400);
-  const bad = await call("PUT", "/api/admin/visit", { visit: { activities: [{ num: 5, title: "А", angle: 400 }] } });
-  assert.equal(bad.status, 400);
-  const ok = await call("PUT", "/api/admin/visit", { visit: { activities: [{ num: 5, title: "Фаншоп", text: "Футболки", angle: null }] } });
+test("активности: свои у каждого матча, правятся вместе с матчем, ошибки отклоняются", async () => {
+  const bad = [
+    [{ num: 3, title: "А", x: 40, z: 0 }, { num: 3, title: "Б", x: 41, z: 0 }],
+    [{ num: 5, title: "А", x: 400, z: 0 }],
+    [{ num: 0, title: "А", x: 40, z: 0 }],
+  ];
+  for (const b of bad) assert.equal((await call("PUT", `/api/admin/matches/${matchId}`, { activities: b })).status, 400, JSON.stringify(b));
+  const c = await call("POST", "/api/admin/matches", { copyFrom: matchId, status: "on_sale" });
+  assert.equal(c.status, 201);
+  const other = c.json.id;
+  const ok = await call("PUT", `/api/admin/matches/${matchId}`, { activities: [{ num: 5, title: "Фаншоп", text: "Футболки", level: 2, kind: "шкаф", x: -41.26, z: 3.04, rot: 370 }] });
   assert.equal(ok.status, 200);
-  const after = (await call("GET", "/api/visit", null, { cookie: false })).json.visit.activities;
-  assert.equal(after.length, 1);
-  assert.equal(after[0].num, 5);
-  assert.equal(after[0].title, "Фаншоп");
-  assert.equal(after[0].angle, null);
-  assert.equal(after[0].level, 1);
+  const mine = (await call("GET", `/api/matches/${matchId}/activities`, null, { cookie: false })).json.activities;
+  assert.deepEqual(mine, [{ num: 5, title: "Фаншоп", text: "Футболки", level: 2, kind: "shop", x: -41.3, z: 3, rot: 10 }]);
+  const theirs = (await call("GET", `/api/matches/${other}/activities`, null, { cookie: false })).json.activities;
+  assert.equal(theirs.length, 28, "у копии матча свой список");
+  assert.equal((await call("DELETE", `/api/admin/matches/${other}`)).status, 200);
 });

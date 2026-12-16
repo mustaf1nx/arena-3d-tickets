@@ -7,6 +7,7 @@ const B = require("./lib/boards");
 const VI = require("./lib/vipinfo");
 const T = require("./lib/tickets");
 const VIS = require("./lib/visit");
+const ACT = require("./lib/activities");
 const MAIL = require("./lib/mailer");
 const QRCode = require("qrcode");
 
@@ -207,6 +208,11 @@ app.get("/api/matches/:id/sectors", (req, res) => {
   res.json(sectorSummary(m));
 });
 app.get("/api/visit", (req, res) => res.json({ visit: state.visit }));
+app.get("/api/matches/:id/activities", (req, res) => {
+  const m = findMatch(req.params.id);
+  if (!m || m.status === "draft") return res.status(404).json({ error: "not_found" });
+  res.json({ activities: m.activities || [], kinds: ACT.KINDS });
+});
 
 const PHONE_RE = /^\+?\d[\d\s()-]{9,19}$/;
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
@@ -424,7 +430,7 @@ app.get("/api/admin/me", requireAdmin, (req, res) => res.json({ ok: true, store:
 const admin = express.Router();
 admin.use(requireAdmin);
 
-admin.get("/meta", (req, res) => res.json({ sectors: L.SECTOR_NAMES.map(n => L.SECTORS[n]), statuses: L.STATUSES, totalSeats: L.SEATS.length }));
+admin.get("/meta", (req, res) => res.json({ sectors: L.SECTOR_NAMES.map(n => L.SECTORS[n]), statuses: L.STATUSES, totalSeats: L.SEATS.length, activityKinds: ACT.KINDS, defaultActivities: ACT.defaultActivities() }));
 
 const adminMatch = m => ({ ...m, stats: matchStats(m) });
 admin.get("/matches", (req, res) => {
@@ -601,22 +607,21 @@ async function main() {
     await store.save(state);
   }
   if (!state.visit) { state.visit = VIS.defaultVisit(); await store.save(state); }
-  if (state.visit.activities.some(a => a.num === undefined)) { state.visit.activities = VIS.defaultVisit().activities; await store.save(state); }
-  if (state.visit.activities.some(a => a.level === undefined)) {
-    const seed = new Map(VIS.defaultVisit().activities.map(x => [x.num, x]));
-    state.visit.activities = state.visit.activities.map(x => {
-      const s = seed.get(x.num);
-      return s ? { ...x, level: s.level, angle: s.angle, dist: s.dist } : { ...x, level: 1, dist: 0.95 };
-    });
+  if (JSON.stringify(state.visit.entrances) === VIS.OLD_DEFAULT_ENTRANCES || state.visit.activities.length) {
+    if (JSON.stringify(state.visit.entrances) === VIS.OLD_DEFAULT_ENTRANCES) state.visit.entrances = VIS.defaultVisit().entrances;
+    state.visit.activities = [];
     await store.save(state);
   }
   if (!state.vipInfo) { state.vipInfo = VI.defaultInfo(); await store.save(state); }
+  let migrated = false;
   for (const m of state.matches) {
     if (m.awayLogo === undefined) m.awayLogo = null;
     if (m.cubeImage === undefined) m.cubeImage = null;
     if (m.cubeInfo === undefined) m.cubeInfo = true;
     if (!m.vip) m.vip = L.defaultVip();
+    if (!Array.isArray(m.activities)) { m.activities = ACT.defaultActivities(); migrated = true; }
   }
+  if (migrated) await store.save(state);
   for (const m of await store.listMedia()) mediaIds.set(m.id, m.createdAt);
   rebuildIndex();
   app.listen(PORT, () => console.log(`FC Semey Tickets: http://localhost:${PORT} (хранилище: ${store.mode()})`));
