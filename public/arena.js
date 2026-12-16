@@ -46,7 +46,7 @@
 
   // ---------- сцена ----------
   const canvas = $("c"), stage = $("stage");
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  const renderer = FCQuality.makeRenderer(THREE, { canvas, antialias: true, alpha: true, powerPreference: "default" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, FCQuality.pr));
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(34, 1, 0.5, 1400);

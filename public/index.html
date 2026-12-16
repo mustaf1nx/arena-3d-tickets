@@ -425,7 +425,7 @@ scene.fog = new THREE.FogExp2(0x080b1c, 0.005);
 
 const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.1, 700);
 camera.rotation.order = "YXZ";
-const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+const renderer = FCQuality.makeRenderer(THREE, { antialias: false });
 // проверка логов шейдеров заставляет драйвер компилировать каждую программу синхронно; на сайте она не нужна
 renderer.debug.checkShaderErrors = location.hostname === "localhost";
 let PR = Math.min(window.devicePixelRatio || 1, FCQuality.pr);
