@@ -142,16 +142,18 @@
         stat(st.capacity, "Вместимость (без закрытых секторов)"),
         stat(st.soldReal, "Продано билетов"),
         stat(money(st.revenue), "Выручка"),
-        stat(st.orders, "Заказов"),
+        stat(st.orders, "Оплаченных заказов"),
+        st.pending ? stat(st.pending, "Ждут оплату (места на брони)") : null,
         st.soldDemo ? stat(st.soldDemo, "Демо-места (условно проданные)") : null),
-      h("div", { class: "tabs" }, ...[["main", "Основное"], ["prices", "Секторы и цены"], ["vip", "VIP-ложи"], ["acts", "Активности"], ["orders", "Заказы"]].map(([k, label]) =>
+      h("div", { class: "tabs" }, ...[["main", "Основное"], ["prices", "Секторы и цены"], ["vip", "VIP-ложи"], ["acts", "Активности"], ["orders", "Заказы"], ["gate", "Вход"]].map(([k, label]) =>
         h("button", { class: "tab" + (tab === k ? " active" : ""), onclick: () => { tab = k; render(); } }, label))));
     if (tab === "main") main.append(mainTab());
     else if (tab === "prices") main.append(pricesTab());
     else if (tab === "vip") main.append(vipTab());
     else if (tab === "acts") main.append(activitiesTab());
+    else if (tab === "gate") main.append(gateTab());
     else main.append(ordersTab());
-    if (tab !== "orders") {
+    if (tab !== "orders" && tab !== "gate") {
       saveMsg = h("span", { class: "msg" + (dirty ? " dirty" : "") }, dirty ? "Есть несохранённые изменения" : "Все изменения сохранены");
       saveBtn = h("button", { class: "btn primary", disabled: !dirty, onclick: save }, "Сохранить");
       main.append(h("div", { class: "savebar" }, saveMsg, saveBtn));
@@ -426,7 +428,7 @@
       h("summary", {}, `${o.ticketsUsed} из ${o.ticketsTotal} прошли на вход`),
       ...tickets.map(tk => h("div", { class: "hint", style: "margin:8px 0" },
         h("a", { href: `/t/${tk.code}`, target: "_blank", rel: "noopener", style: "color:#87cee6" }, tk.label), h("br"),
-        tk.usedAt ? `Вход ${fmtDT(tk.usedAt)}${tk.usedBy ? " · " + tk.usedBy : ""} ` : "Ещё не проходил ",
+        tk.usedAt ? `Вход ${fmtDT(tk.usedAt)}${tk.usedBy ? " · " + tk.usedBy : ""}${tk.usedStaff ? " · " + tk.usedStaff : ""} ` : "Ещё не проходил ",
         tk.usedAt ? h("button", { class: "btn sm", onclick: async () => {
           if (!confirm("Сбросить вход по этому билету? Билет снова станет действительным.")) return;
           try { await api(`/api/admin/tickets/${tk.code}/reset`, { method: "POST", body: "{}" }); toast("Вход сброшен"); render(); }
@@ -440,18 +442,59 @@
         h("div", { class: "tools" }, h("a", { class: "btn sm", href: `/api/admin/orders.csv?matchId=${encodeURIComponent(current)}`, style: "text-decoration:none" }, "Скачать CSV")));
       if (!orders.length) { box.append(h("p", { class: "hint" }, "Заказов пока нет")); return; }
       const body = h("tbody");
+      const PROV = { tarlan: "Tarlan", test: "тестовая оплата", demo: "демо" };
+      const DELIV = { sent: "отправлено", logged: "в логе", skipped: "не настроено", failed: "ошибка" };
       for (const o of orders) {
-        body.append(h("tr", { class: o.status === "cancelled" ? "off" : "" },
+        const p = o.payment || {};
+        const payInfo = h("div", { class: "hint" }, [PROV[p.provider] || p.provider, p.transactionId ? `№ ${p.transactionId}` : null, p.maskedPan || null].filter(Boolean).join(" · "));
+        const acts = h("div", { class: "acts-row" });
+        if (o.status === "paid" || o.status === "pending") acts.append(h("button", { class: "btn sm danger", onclick: async () => {
+          const warn = o.status === "paid" && p.provider === "tarlan" ? " Деньги вернуть нужно отдельно, в кабинете Tarlan." : "";
+          if (!confirm(`Отменить заказ ${o.id}? Места вернутся в продажу, билеты перестанут действовать.${warn}`)) return;
+          try { await api(`/api/admin/orders/${o.id}/cancel`, { method: "POST", body: "{}" }); await loadMatches(); renderList(); render(); toast("Заказ отменён, места свободны"); }
+          catch (e) { toast(errText(e), true); }
+        } }, "Отменить"));
+        if (o.status === "paid") acts.append(h("button", { class: "btn sm", onclick: async () => {
+          try { const r = await api(`/api/admin/orders/${o.id}/resend`, { method: "POST", body: "{}" }); toast(`Почта: ${DELIV[r.delivery.email] || r.delivery.email}, SMS: ${DELIV[r.delivery.sms] || r.delivery.sms}`); render(); }
+          catch (e) { toast(errText(e), true); }
+        } }, "Отправить снова"));
+        if (o.status === "paid") acts.append(h("button", { class: "btn sm", onclick: () => { navigator.clipboard.writeText(o.orderUrl).then(() => toast("Ссылка на заказ скопирована: можно отправить покупателю")); } }, "Ссылка"));
+        if (p.provider === "tarlan" && o.status !== "paid") acts.append(h("button", { class: "btn sm", onclick: async () => {
+          try { const r = await api(`/api/admin/orders/${o.id}/check-payment`, { method: "POST", body: "{}" }); toast(`Tarlan: ${r.tarlan ? r.tarlan.code : "платёж не найден"}`); await loadMatches(); renderList(); render(); }
+          catch (e) { toast(errText(e), true); }
+        } }, "Проверить в Tarlan"));
+        const d = o.delivery;
+        body.append(h("tr", { class: ["cancelled", "failed", "expired"].includes(o.status) ? "off" : "" },
           h("td", {}, h("b", {}, o.id)), h("td", {}, fmtDT(o.createdAt)), h("td", {}, o.name), h("td", {}, o.phone, o.email ? h("div", { class: "hint" }, o.email) : null),
-          h("td", {}, o.seatsText), h("td", {}, money(o.total)), h("td", {}, o.status === "cancelled" ? "Отменён" : "Оплачен (демо)"), h("td", {}, ticketCell(o)),
-          h("td", {}, o.status === "cancelled" ? null : h("button", { class: "btn sm danger", onclick: async () => {
-            if (!confirm(`Отменить заказ ${o.id}? Места вернутся в продажу.`)) return;
-            try { await api(`/api/admin/orders/${o.id}/cancel`, { method: "POST", body: "{}" }); await loadMatches(); renderList(); render(); toast("Заказ отменён, места свободны"); }
-            catch (e) { toast(errText(e), true); }
-          } }, "Отменить"))));
+          h("td", {}, o.seatsText), h("td", {}, money(o.total)),
+          h("td", {}, h("span", { class: "chip " + o.status }, o.statusText), payInfo, p.problem ? h("div", { class: "hint", style: "color:#ff8a8a" }, p.problem) : null,
+            d ? h("div", { class: "hint" }, `Почта: ${DELIV[d.email] || d.email} · SMS: ${DELIV[d.sms] || d.sms || "—"}`) : null),
+          h("td", {}, ticketCell(o)), h("td", {}, acts)));
       }
-      box.append(h("table", {}, h("thead", {}, h("tr", {}, ...["Заказ", "Время", "Покупатель", "Контакты", "Места", "Сумма", "Статус", "Билеты", ""].map(x => h("th", {}, x)))), body));
+      box.append(h("table", {}, h("thead", {}, h("tr", {}, ...["Заказ", "Время", "Покупатель", "Контакты", "Места", "Сумма", "Статус и оплата", "Билеты", ""].map(x => h("th", {}, x)))), body));
     }).catch(e => { if (e.message !== "unauthorized") box.replaceChildren(h("p", { class: "hint" }, "Не удалось загрузить заказы")); });
+    return box;
+  }
+
+  // ---------- вкладка «Вход»: сколько прошло, по входам и валидаторам, последние проверки ----------
+  const SCAN_TEXT = { ok: "прошёл", used: "повтор", invalid: "недействителен", wrong_match: "другой матч", cancelled: "отменён" };
+  function gateTab() {
+    const box = h("div", { class: "card" }, h("h3", {}, "Проверка на входе"), h("p", { class: "hint" }, "Загрузка…"));
+    api(`/api/admin/scans?matchId=${encodeURIComponent(current)}`).then(({ summary, scans }) => {
+      const list = (obj, empty) => Object.keys(obj).length ? h("table", {}, h("tbody", {}, ...Object.entries(obj).sort((a, b) => b[1] - a[1]).map(([k, v]) => h("tr", {}, h("td", {}, k), h("td", {}, String(v)))))) : h("p", { class: "hint" }, empty);
+      const body = h("tbody", {}, ...scans.map(s => h("tr", {},
+        h("td", {}, fmtDT(s.at)), h("td", {}, h("span", { class: "scanres " + s.result }, SCAN_TEXT[s.result] || s.result)),
+        h("td", {}, s.label || "—"), h("td", {}, s.gate), h("td", {}, s.staff))));
+      box.replaceChildren(h("h3", {}, "Проверка на входе"),
+        h("p", { class: "hint" }, "Валидаторы входят на странице ", h("a", { href: "/scan", target: "_blank", rel: "noopener", style: "color:#87cee6" }, "/scan"),
+          " со своим логином (раздел «Валидаторы»). Инструкция для инструктажа: ", h("a", { href: "/scan-guide", target: "_blank", rel: "noopener", style: "color:#87cee6" }, "/scan-guide"), "."),
+        h("div", { class: "stats" }, stat(summary.ok, "Прошли на вход"), stat(summary.total - summary.ok, "Отказов"),
+          ...Object.entries(summary.byResult).filter(([k]) => k !== "ok").map(([k, v]) => stat(v, SCAN_TEXT[k] || k))),
+        h("div", { class: "stats" }, h("div", { class: "stat" }, h("div", { class: "l" }, "По входам"), list(summary.byGate, "Пока никто не прошёл")),
+          h("div", { class: "stat" }, h("div", { class: "l" }, "По валидаторам"), list(summary.byStaff, "Пока никто не прошёл"))),
+        h("div", { class: "tools" }, h("button", { class: "btn sm", onclick: () => render() }, "Обновить")),
+        scans.length ? h("table", {}, h("thead", {}, h("tr", {}, ...["Время", "Результат", "Билет", "Вход", "Валидатор"].map(x => h("th", {}, x)))), body) : h("p", { class: "hint" }, "Проверок пока не было"));
+    }).catch(e => { if (e.message !== "unauthorized") box.replaceChildren(h("p", { class: "hint" }, "Не удалось загрузить журнал")); });
     return box;
   }
 
@@ -650,9 +693,10 @@
     if (view === "vip" && vipDirty && !confirm("Несохранённые изменения описаний лож будут потеряны. Продолжить?")) return;
     if (view === "visit" && visitDirty && !confirm("Несохранённые изменения будут потеряны. Продолжить?")) return;
     view = v;
-    $("#navMatches").classList.toggle("active", v === "matches"); $("#navBoards").classList.toggle("active", v === "boards"); $("#navVip").classList.toggle("active", v === "vip"); $("#navVisit").classList.toggle("active", v === "visit");
-    $(".layout").classList.toggle("hidden", v !== "matches"); $("#boardsView").classList.toggle("hidden", v !== "boards"); $("#vipView").classList.toggle("hidden", v !== "vip"); $("#visitView").classList.toggle("hidden", v !== "visit");
+    $("#navMatches").classList.toggle("active", v === "matches"); $("#navBoards").classList.toggle("active", v === "boards"); $("#navVip").classList.toggle("active", v === "vip"); $("#navVisit").classList.toggle("active", v === "visit"); $("#navStaff").classList.toggle("active", v === "staff");
+    $(".layout").classList.toggle("hidden", v !== "matches"); $("#boardsView").classList.toggle("hidden", v !== "boards"); $("#vipView").classList.toggle("hidden", v !== "vip"); $("#visitView").classList.toggle("hidden", v !== "visit"); $("#staffView").classList.toggle("hidden", v !== "staff");
     cancelAnimationFrame(previewRaf);
+    if (v === "staff") loadStaff().catch(e => { if (e.message !== "unauthorized") toast(errText(e), true); });
     if (v === "vip") loadVip().catch(e => { if (e.message !== "unauthorized") toast(errText(e), true); });
     if (v === "visit") loadVisit().catch(e => { if (e.message !== "unauthorized") toast(errText(e), true); });
     if (v === "boards") loadBoards().catch(e => { if (e.message !== "unauthorized") toast(errText(e), true); });
@@ -662,6 +706,59 @@
   $("#navBoards").addEventListener("click", () => setView("boards"));
   $("#navVip").addEventListener("click", () => setView("vip"));
   $("#navVisit").addEventListener("click", () => setView("visit"));
+  $("#navStaff").addEventListener("click", () => setView("staff"));
+
+  // ---------- валидаторы ----------
+  let staffData = null, staffNewPw = null;   // staffNewPw: { login, password } — показывается один раз
+  async function loadStaff() { staffData = await api("/api/admin/validators"); renderStaff(); }
+  function renderStaff() {
+    const root = $("#staffView"); root.replaceChildren();
+    const name = h("input", { type: "text", maxlength: 60, placeholder: "Имя и фамилия" });
+    const login = h("input", { type: "text", maxlength: 32, placeholder: "логин латиницей, например aigerim" });
+    const create = async () => {
+      try {
+        const r = await api("/api/admin/validators", { method: "POST", body: JSON.stringify({ name: name.value, login: login.value }) });
+        staffNewPw = { login: r.validator.login, name: r.validator.name, password: r.password };
+        await loadStaff(); toast("Валидатор создан");
+      } catch (e) { toast(errText(e), true); }
+    };
+    const pwCard = staffNewPw ? h("div", { class: "pwbox" },
+      h("div", {}, `Данные для входа: ${staffNewPw.name}. Пароль показывается только сейчас, передайте его валидатору лично.`),
+      h("div", { style: "margin-top:8px" }, "Логин: ", h("code", {}, staffNewPw.login), " · Пароль: ", h("code", {}, staffNewPw.password)),
+      h("div", { class: "acts-row", style: "margin-top:10px" },
+        h("button", { class: "btn sm", onclick: () => navigator.clipboard.writeText(`Сканер: ${location.origin}/scan\nЛогин: ${staffNewPw.login}\nПароль: ${staffNewPw.password}\nИнструкция: ${location.origin}/scan-guide`).then(() => toast("Скопировано")) }, "Скопировать для отправки"),
+        h("button", { class: "btn sm", onclick: () => { staffNewPw = null; renderStaff(); } }, "Скрыть"))) : null;
+    const rows = staffData.validators.map(v => h("tr", { class: v.active ? "" : "off" },
+      h("td", {}, h("b", {}, v.name)), h("td", {}, v.login), h("td", {}, v.active ? "активен" : "отключён"),
+      h("td", {}, v.lastLoginAt ? fmtDT(v.lastLoginAt) : "ещё не входил"),
+      h("td", {}, h("div", { class: "acts-row" },
+        h("button", { class: "btn sm", onclick: async () => {
+          if (!confirm(`Выдать ${v.name} новый пароль? Старый перестанет работать.`)) return;
+          try { const r = await api(`/api/admin/validators/${v.id}/password`, { method: "POST", body: "{}" }); staffNewPw = { login: v.login, name: v.name, password: r.password }; await loadStaff(); }
+          catch (e) { toast(errText(e), true); }
+        } }, "Новый пароль"),
+        h("button", { class: "btn sm", onclick: async () => {
+          try { await api(`/api/admin/validators/${v.id}`, { method: "PATCH", body: JSON.stringify({ active: !v.active }) }); await loadStaff(); toast(v.active ? "Отключён: сканер у него сразу закроется" : "Снова активен"); }
+          catch (e) { toast(errText(e), true); }
+        } }, v.active ? "Отключить" : "Включить"),
+        h("button", { class: "btn sm danger", onclick: async () => {
+          if (!confirm(`Удалить валидатора ${v.name}? Журнал проверок сохранится.`)) return;
+          try { await api(`/api/admin/validators/${v.id}`, { method: "DELETE" }); await loadStaff(); }
+          catch (e) { toast(errText(e), true); }
+        } }, "Удалить")))));
+    root.append(h("div", { class: "bview" },
+      h("h2", {}, "Валидаторы на входе"),
+      h("p", { class: "hint" }, "У каждого сотрудника свой логин и пароль: в журнале видно, кто пропустил каждого зрителя, а отключённый валидатор сразу теряет доступ. Сканер: ",
+        h("a", { href: "/scan", target: "_blank", rel: "noopener", style: "color:#87cee6" }, location.origin + "/scan"), " · инструкция для инструктажа: ",
+        h("a", { href: "/scan-guide", target: "_blank", rel: "noopener", style: "color:#87cee6" }, "/scan-guide"), "."),
+      pwCard,
+      h("div", { class: "card" }, h("h3", {}, "Добавить валидатора"),
+        h("div", { class: "acts-row" }, h("div", { style: "flex:1;min-width:200px" }, name), h("div", { style: "flex:1;min-width:200px" }, login), h("button", { class: "btn primary", onclick: create }, "Создать и выдать пароль"))),
+      h("div", { class: "card" }, h("h3", {}, `Список (${staffData.validators.length})`),
+        staffData.validators.length ? h("table", {}, h("thead", {}, h("tr", {}, ...["Имя", "Логин", "Статус", "Последний вход", ""].map(x => h("th", {}, x)))), h("tbody", {}, ...rows))
+          : h("p", { class: "hint" }, "Пока никого нет. Добавьте валидаторов перед матчем.")),
+      staffData.sharedPassword ? h("p", { class: "hint" }, "Ещё работает общий вход по паролю STAFF_PASSWORD (поле логина пустое). Когда раздадите личные логины, его можно убрать из настроек сервера.") : null));
+  }
 
   // ---------- раздел «Как пройти» ----------
   let visitDraft = null, visitDirty = false, visitSaveBtn = null, visitMsg = null;
@@ -698,6 +795,15 @@
     };
     renderEnt();
 
+    const contact = (key, label, max, ph) => {
+      const inp = h("input", { type: "text", maxlength: max, value: visitDraft[key] || "", placeholder: ph });
+      inp.addEventListener("input", () => { visitDraft[key] = inp.value; markVisitDirty(); });
+      return field(label, inp);
+    };
+    const contactsCard = h("div", { class: "card" }, h("h3", {}, "Арена и поддержка на билете"),
+      h("p", { class: "hint" }, "Печатается на PDF-билете и показывается на страницах билета и заказа."),
+      contact("venueName", "Название арены", 80, "Спорткомплекс «Абай Арена»"), contact("address", "Адрес", 120, "микрорайон Карагайлы, 39, Семей"),
+      contact("supportPhone", "Телефон поддержки", 30, "+7 700 000 00 00"), contact("supportEmail", "E-mail поддержки", 120, "tickets@fcsemey.kz"), contact("site", "Сайт", 80, "fcsemey.com"));
     const rules = h("textarea", { class: "vt", maxlength: 2000 }); rules.value = visitDraft.rules.join("\n");
     rules.addEventListener("input", () => { visitDraft.rules = rules.value.split("\n").map(s => s.trim()).filter(Boolean).slice(0, 12); markVisitDirty(); });
 
@@ -706,6 +812,7 @@
     root.append(h("div", { class: "bview" },
       h("h2", {}, "Как пройти и что на матче"),
       h("p", { class: "hint" }, "Эти тексты видят покупатели на странице «Схема и как пройти» и в маршруте на своём билете. Названия входов и сектора задайте по своей арене: по ним маршрут подбирается для каждого места."),
+      contactsCard,
       h("div", { class: "card" }, h("h3", {}, "Время"), field("Двери открываются", doors, "Текст после слов «Двери открываются»")),
       h("div", { class: "card" }, h("h3", {}, "Входы"), h("p", { class: "hint" }, "Положение входа: 0 — торец со стороны A, 180 — торец со стороны C (входы в торцах арены), 90 — сторона B, 270 — сторона D. Сектора через запятую; * — вход для всех секторов. Если для сектора нет входа, маршрут покажет все входы."), entBox),
       h("div", { class: "card" }, h("h3", {}, "Правила"), field("Правила, по одному в строке", rules, "До 12 пунктов")),

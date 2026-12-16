@@ -3,91 +3,157 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b1638">
 <title>Билет · FC Semey Tickets</title>
 <link rel="icon" href="/logo-192.png">
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; font-family: "Segoe UI", system-ui, Arial, sans-serif; color: #fff; background: radial-gradient(circle at 50% -10%, #1c2a6b 0%, #080b1c 60%); display: flex; flex-direction: column; align-items: center; padding: 24px 16px 40px; }
-  header { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; font-weight: 700; letter-spacing: .02em; }
-  header img { width: 40px; height: 40px; border-radius: 50%; }
-  .card { width: 100%; max-width: 420px; background: rgba(14,19,46,.92); border: 1px solid rgba(240,193,121,.55); border-radius: 22px; padding: 22px 22px 18px; box-shadow: 0 20px 60px rgba(0,0,0,.45); }
-  .ticket-top { border-bottom: 1px dashed rgba(255,255,255,.25); padding-bottom: 14px; margin-bottom: 14px; }
-  h1 { font-size: 20px; margin: 0 0 6px; line-height: 1.25; }
-  .meta { font-size: 14px; opacity: .85; line-height: 1.5; }
-  .label { font-size: 22px; font-weight: 700; color: #f0c179; margin: 10px 0 2px; }
-  .qr { display: block; width: 100%; max-width: 300px; aspect-ratio: 1; margin: 16px auto 8px; border-radius: 14px; background: #fff; padding: 10px; }
-  .code { text-align: center; font-family: ui-monospace, Consolas, monospace; font-size: 17px; letter-spacing: .08em; margin-bottom: 14px; }
-  .row { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; padding: 6px 0; border-top: 1px solid rgba(255,255,255,.1); }
-  .row span:first-child { opacity: .7; }
-  .status { margin: 14px 0 0; padding: 12px 14px; border-radius: 14px; font-size: 15px; font-weight: 600; text-align: center; }
-  .status.valid { background: rgba(135,206,230,.16); border: 1px solid rgba(135,206,230,.6); color: #bfeaf7; }
-  .status.used, .status.cancelled, .status.invalid { background: rgba(255,120,120,.14); border: 1px solid rgba(255,120,120,.6); color: #ffb8b8; }
-  .hint { font-size: 13px; opacity: .7; text-align: center; margin: 14px 0 0; line-height: 1.45; }
-  .route { margin-top: 14px; padding-top: 12px; border-top: 1px dashed rgba(255,255,255,.2); font-size: 14px; }
-  .route-h { font-weight: 700; color: #87cee6; margin-bottom: 8px; }
-  .route ol { margin: 0; padding-left: 20px; line-height: 1.55; }
-  .route a { color: #87cee6; }
-  .actions { display: flex; justify-content: center; margin-top: 16px; }
-  button { font: inherit; font-size: 14px; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.28); border-radius: 999px; padding: 8px 18px; cursor: pointer; }
-  @media print { body { background: #fff; color: #000; } .card { box-shadow: none; border-color: #999; background: #fff; color: #000; } .actions, .hint { display: none; } .label { color: #000; } .status.valid { background: #eef; color: #000; border-color: #999; } }
+  body { margin: 0; min-height: 100vh; font-family: "Segoe UI", system-ui, Arial, sans-serif; color: #fff; background: radial-gradient(ellipse at 50% -10%, #173f7c 0%, #0b1638 45%, #060c1d 100%); display: flex; flex-direction: column; align-items: center; padding: 18px 14px 40px; }
+  .wrap { width: 100%; max-width: 420px; }
+  .ticket { position: relative; border-radius: 22px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,.5); }
+  .top { position: relative; padding: 20px 20px 18px; background: linear-gradient(150deg, #12245a 0%, #0b1638 55%, #071027 100%); border-top: 4px solid #f0c179; }
+  .top::after { content: ""; position: absolute; inset: 18px; border: 1px solid rgba(135,206,230,.08); pointer-events: none; background:
+      linear-gradient(90deg, transparent calc(50% - .5px), rgba(135,206,230,.08) calc(50% - .5px), rgba(135,206,230,.08) calc(50% + .5px), transparent calc(50% + .5px)); }
+  .brand { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; }
+  .brand img { width: 40px; height: 40px; }
+  .brand b { display: block; font-size: 16px; letter-spacing: .14em; }
+  .brand small { display: block; font-size: 9px; font-weight: 700; letter-spacing: .14em; color: #87cee6; }
+  .pill { margin-left: auto; border: 1px solid #f0c179; color: #f0c179; border-radius: 999px; font-size: 10px; font-weight: 800; letter-spacing: .08em; padding: 4px 10px; white-space: nowrap; }
+  h1 { position: relative; z-index: 1; font-size: 25px; line-height: 1.15; margin: 16px 0 6px; font-weight: 800; }
+  .when { position: relative; z-index: 1; color: #f0c179; font-weight: 700; font-size: 15px; }
+  .venue { position: relative; z-index: 1; font-size: 13px; opacity: .75; margin-top: 4px; line-height: 1.45; }
+  .tiles { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 16px; }
+  .tile { border: 1px solid rgba(135,206,230,.35); background: rgba(255,255,255,.06); border-radius: 12px; padding: 8px 10px 6px; min-width: 0; }
+  .tile small { display: block; font-size: 9px; font-weight: 700; letter-spacing: .08em; color: #87cee6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile b { display: block; font-size: 28px; line-height: 1.1; color: #f0c179; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .holder { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; margin-top: 12px; opacity: .9; }
+  .holder b { color: #f0c179; }
+  .cut { position: relative; height: 0; border-top: 2px dashed #b9c4da; margin: 0 16px; }
+  .cut::before, .cut::after { content: ""; position: absolute; top: -12px; width: 22px; height: 22px; border-radius: 50%; background: #0b1638; }
+  .cut::before { left: -27px; } .cut::after { right: -27px; }
+  .stub { background: #fff; color: #0b1638; padding: 18px 20px 20px; text-align: center; }
+  .ent small { display: block; font-size: 10px; font-weight: 700; letter-spacing: .1em; color: #5d6782; }
+  .ent b { display: block; font-size: 16px; margin-top: 2px; }
+  .qr { display: block; width: 100%; max-width: 270px; margin: 14px auto 8px; }
+  .code { font: 700 16px ui-monospace, Consolas, monospace; letter-spacing: .06em; }
+  .hint { font-size: 12px; color: #5d6782; margin-top: 4px; }
+  .status { margin-top: 14px; border-radius: 14px; padding: 12px 14px; font-weight: 700; font-size: 15px; text-align: center; }
+  .status.valid { background: rgba(47,179,107,.16); border: 1px solid rgba(47,179,107,.6); color: #bdf3d2; }
+  .status.used, .status.cancelled { background: rgba(216,64,63,.16); border: 1px solid rgba(216,64,63,.7); color: #ffc4c4; }
+  .ticket.used .stub, .ticket.cancelled .stub { opacity: .45; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+  .btn { display: block; text-align: center; text-decoration: none; font: inherit; font-weight: 800; font-size: 15px; border-radius: 14px; padding: 13px 10px; cursor: pointer; border: 0; }
+  .gold { background: #f0c179; color: #141005; }
+  .line { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.3); }
+  .panel { margin-top: 14px; background: rgba(14,22,56,.88); border: 1px solid rgba(135,206,230,.22); border-radius: 18px; padding: 16px 18px; }
+  .panel h2 { font-size: 16px; margin: 0 0 2px; } .panel .sub { font-size: 12px; opacity: .6; margin-bottom: 10px; }
+  ol { margin: 0; padding: 0; list-style: none; counter-reset: s; }
+  ol li { counter-increment: s; position: relative; padding: 0 0 10px 34px; font-size: 14px; line-height: 1.45; }
+  ol li::before { content: counter(s); position: absolute; left: 0; top: -1px; width: 24px; height: 24px; border-radius: 50%; background: #87cee6; color: #0b1638; font-weight: 800; font-size: 12px; display: flex; align-items: center; justify-content: center; }
+  .map { display: block; width: 100%; margin-top: 6px; }
+  .foot { text-align: center; font-size: 12px; opacity: .6; margin-top: 16px; line-height: 1.6; }
+  .foot a { color: #87cee6; }
+  .msg { text-align: center; padding: 40px 10px; opacity: .85; }
+  @media print { body { background: #fff; } .actions, .panel, .foot { display: none; } .ticket { box-shadow: none; } }
 </style>
 </head>
 <body>
-<header><img src="/logo-192.png" alt=""><span>FC Semey Tickets</span></header>
-<main class="card" id="card"><p class="meta" id="loading">Загружаем билет…</p></main>
+<div class="wrap" id="app"><p class="msg">Загружаем билет…</p></div>
+<script src="/hall-map.js"></script>
 <script>
 (() => {
-  const card = document.getElementById("card");
+  const app = document.getElementById("app");
   const code = decodeURIComponent(location.pathname.split("/").filter(Boolean).pop() || "");
-  const when = iso => new Date(iso).toLocaleString("ru-RU", { timeZone: "Asia/Almaty", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
-  const time = iso => new Date(iso).toLocaleTimeString("ru-RU", { timeZone: "Asia/Almaty", hour: "2-digit", minute: "2-digit" });
-  const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; for (const k of kids) if (k != null) e.append(k instanceof Node ? k : String(k)); return e; };
+  const tz = "Asia/Almaty";
+  const when = iso => { const d = new Date(iso); return `${d.toLocaleDateString("ru-RU", { timeZone: tz, day: "numeric", month: "long", weekday: "short" })} · ${d.toLocaleTimeString("ru-RU", { timeZone: tz, hour: "2-digit", minute: "2-digit" })}`; };
+  const time = iso => new Date(iso).toLocaleTimeString("ru-RU", { timeZone: tz, hour: "2-digit", minute: "2-digit" });
   const pretty = c => c.replace(/(.{4})(?=.)/g, "$1-");
-  const STATUS = {
-    valid: ["valid", "Действителен. Покажите QR-код на входе."],
-    used: ["used", "Билет уже использован"],
-    cancelled: ["cancelled", "Заказ отменён, вход по этому билету закрыт"],
-  };
+  const fmt = n => Number(n).toLocaleString("ru-RU") + " ₸";
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const SVG = "http://www.w3.org/2000/svg";
 
-  function notFound() {
-    card.replaceChildren(el("h1", null, "Билет не найден"), el("p", "meta", "Проверьте ссылку или обратитесь в службу поддержки клуба."));
+  // QR как в PDF: круглые угловые метки, точки-модули, логотип клуба в центре
+  function qrSvg(q) {
+    const n = q.n, parts = [], on = (r, c) => q.bits[r * n + c] === "1";
+    const inFinder = (r, c) => (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7);
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (on(r, c) && !inFinder(r, c)) parts.push(`<rect x="${c + .06}" y="${r + .06}" width=".88" height=".88" rx=".3"/>`);
+    for (const [r, c] of [[0, 0], [0, n - 7], [n - 7, 0]]) parts.push(`<rect x="${c}" y="${r}" width="7" height="7" rx="2.2"/><rect x="${c + 1}" y="${r + 1}" width="5" height="5" rx="1.5" fill="#fff"/><rect x="${c + 2}" y="${r + 2}" width="3" height="3" rx="1"/>`);
+    const h = q.hole, ls = h.size - 1.6;
+    parts.push(`<rect x="${h.at + .4}" y="${h.at + .4}" width="${h.size - .8}" height="${h.size - .8}" rx="${h.size * .22}" fill="#fff"/><image href="/logo-192.png" x="${h.at + .8}" y="${h.at + .8}" width="${ls}" height="${ls}"/>`);
+    return `<svg class="qr" xmlns="${SVG}" viewBox="-2 -2 ${n + 4} ${n + 4}" role="img" aria-label="QR-код билета"><rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/><g fill="#0b1638">${parts.join("")}</g></svg>`;
+  }
+  // мини-схема арены: свой сектор или ложа золотом, стрелки — входы
+  function mapSvg(place, entrances) {
+    const H = window.HALL_MAP; if (!H) return "";
+    const mine = place.kind === "seat" ? place.sector : null, box = place.kind === "vip" ? place.box : null;
+    const pts = poly => poly.map(([x, z]) => `${x.toFixed(1)},${z.toFixed(1)}`).join(" ");
+    let s = `<svg class="map" xmlns="${SVG}" viewBox="-44 -36 88 72"><rect x="-44" y="-36" width="88" height="72" rx="6" fill="#f4f7fc"/>`;
+    const [cw, cd] = H.court;
+    s += `<rect x="${-cw / 2}" y="${-cd / 2}" width="${cw}" height="${cd}" fill="#e6d2ab"/><g stroke="#fff" stroke-width=".35" fill="none"><rect x="${-cw / 2 + 1.5}" y="${-cd / 2 + 1.5}" width="${cw - 3}" height="${cd - 3}"/><line x1="0" y1="${-cd / 2 + 1.5}" x2="0" y2="${cd / 2 - 1.5}"/><circle r="2.6"/></g>`;
+    for (const [name, poly] of Object.entries(H.sectors)) s += `<polygon points="${pts(poly)}" fill="${name === mine ? "#f0c179" : "#c5d2e8"}"${name === mine ? ' stroke="#b9894a" stroke-width=".5"' : ""}/>`;
+    for (const [name, [x0, z0, x1, z1]] of Object.entries(H.vip)) s += `<rect x="${x0}" y="${z0}" width="${x1 - x0}" height="${z1 - z0}" fill="${name === box ? "#f0c179" : "#9fb2d3"}"/>`;
+    for (const e of entrances) {
+      const a = e.angle * Math.PI / 180, x = Math.cos(a) * 41.5, z = Math.sin(a) * 33.5, dx = -Math.cos(a), dz = -Math.sin(a), k = 2.6;
+      s += `<polygon points="${x + dx * k},${z + dz * k} ${x - dz * k * .8},${z + dx * k * .8} ${x + dz * k * .8},${z - dx * k * .8}" fill="#0b1638"/>`;
+    }
+    const label = mine || box;
+    if (label) {
+      const poly = mine ? H.sectors[mine] : (() => { const [x0, z0, x1, z1] = H.vip[box]; return [[x0, z0], [x1, z1]]; })();
+      const mx = poly.reduce((a, p) => a + p[0], 0) / poly.length, mz = poly.reduce((a, p) => a + p[1], 0) / poly.length;
+      const ty = mz > 0 ? mz + 4.5 : mz - 9.5, w = label.length * 2.2 + 4;
+      s += `<rect x="${mx - w / 2}" y="${ty}" width="${w}" height="5.4" rx="2.7" fill="#0b1638"/><text x="${mx}" y="${ty + 4}" fill="#fff" font-size="3.6" font-weight="800" text-anchor="middle" font-family="Segoe UI, Arial">${esc(label)}</text>`;
+    }
+    return s + "</svg>";
   }
 
-  function render(t) {
-    const m = t.match || {};
-    const [cls, text] = STATUS[t.status] || STATUS.valid;
-    const usedText = t.status === "used" && t.usedAt ? `Вход был в ${time(t.usedAt)}${t.usedBy ? ", " + t.usedBy : ""}` : text;
-    const img = el("img", "qr");
-    img.src = `/api/tickets/${encodeURIComponent(t.code)}/qr.png`;
-    img.alt = "QR-код билета";
-    const top = el("div", "ticket-top",
-      el("h1", null, m.title || "Матч"),
-      el("div", "meta", [m.startsAt ? when(m.startsAt) : "", m.venue].filter(Boolean).join(" · ")),
-      el("div", "label", t.label));
-    const row = (k, v) => { const r = el("div", "row"); r.append(el("span", null, k), el("span", null, v || "")); return r; };
-    const btn = el("button", null, "Печать билета");
-    btn.type = "button";
-    btn.addEventListener("click", () => window.print());
-    const sectorM = /^Сектор (\S+) ·/.exec(t.label || ""), vipM = /^(VIP \d)/.exec(t.label || "");
-    const schemeHref = sectorM ? `/arena?sector=${encodeURIComponent(sectorM[1])}&route=1` : vipM ? `/arena?vip=${encodeURIComponent(vipM[1])}&route=1` : "/arena";
-    const route = (t.route && t.route.length)
-      ? el("div", "route", el("div", "route-h", "Как дойти до места"), el("ol", null, ...t.route.map(s => el("li", null, s))),
-          el("a", null, ""))
-      : null;
-    if (route) { const a = route.querySelector("a"); a.href = schemeHref; a.textContent = "Показать путь на схеме арены"; a.style.display = "inline-block"; a.style.marginTop = "10px"; }
-    card.replaceChildren(top, img, el("div", "code", pretty(t.code)),
-      row("Покупатель", t.holder), row("Заказ", t.orderId),
-      el("div", "status " + cls, usedText),
-      ...(route ? [route] : []),
-      el("p", "hint", "Каждый билет проходит на вход один раз. Сохраните эту страницу или скриншот."),
-      el("div", "actions", btn));
+  function render(t, visit) {
+    const m = t.match || {}, p = t.place || {};
+    const tier = t.tier === "vip" ? "VIP-ЛОЖА" : t.tier === "lower" ? "НИЖНИЙ ЯРУС" : t.tier === "upper" ? "ВЕРХНИЙ ЯРУС" : "БИЛЕТ";
+    const tiles = p.kind === "seat" ? [["СЕКТОР", p.sector], ["ҚАТАР · РЯД", p.row], ["ОРЫН · МЕСТО", p.seat]]
+      : p.kind === "vip" ? [["ЛОЖА", p.box], p.seat ? ["ОРЫН · МЕСТО", p.seat] : ["ҚОНАҚ · ГОСТЬ", `${p.guest}/${p.of}`], ["ТҮРІ · ТИП", p.seat ? "Место" : "Ложа"]] : [];
+    const status = t.status === "used" ? `Билет уже использован${t.usedAt ? `: вход в ${time(t.usedAt)}${t.usedBy ? ", " + esc(t.usedBy) : ""}` : ""}`
+      : t.status === "cancelled" ? "Билет недействителен: заказ отменён" : "Действителен. Покажите QR-код на входе";
+    const v = t.venue || {}, sup = t.support || {};
+    const scheme = p.kind === "seat" ? `/arena?sector=${encodeURIComponent(p.sector)}&route=1` : p.kind === "vip" ? `/arena?vip=${encodeURIComponent(p.box)}&route=1` : "/arena";
+    document.title = `${t.label} · ${m.title || "Билет"}`;
+    app.innerHTML = `
+      <article class="ticket ${t.status}">
+        <div class="top">
+          <div class="brand"><img src="/logo-192.png" alt=""><div><b>FC SEMEY</b><small>ЭЛЕКТРОННЫЙ БИЛЕТ</small></div><span class="pill">${tier}</span></div>
+          <h1>${esc(m.title || "Матч")}</h1>
+          <div class="when">${m.startsAt ? esc(when(m.startsAt)) : ""}</div>
+          <div class="venue">${esc(v.name || m.venue || "")}${v.address ? "<br>" + esc(v.address) : ""}${v.doorsOpen ? "<br>Вход открывается " + esc(v.doorsOpen) : ""}</div>
+          ${tiles.length ? `<div class="tiles">${tiles.map(([l, x]) => `<div class="tile"><small>${l}</small><b>${esc(x)}</b></div>`).join("")}</div>` : ""}
+          <div class="holder"><span>Посетитель: <b>${esc(t.holder || "")}</b></span>${p.price ? `<span>${fmt(p.price)}</span>` : ""}</div>
+        </div>
+        <div class="cut"></div>
+        <div class="stub">
+          <div class="ent"><small>КІРУ · ВХОД</small><b>${esc((t.entrances || []).join(" / ") || "Главный вход")}</b></div>
+          ${t.qr ? qrSvg(t.qr) : ""}
+          <div class="code">${pretty(t.code)}</div>
+          <div class="hint">Заказ ${esc(t.orderId)} · один вход по этому билету</div>
+        </div>
+      </article>
+      <div class="status ${t.status}">${status}</div>
+      <div class="actions">
+        ${t.status !== "cancelled" ? `<a class="btn gold" href="${t.pdfUrl}" download>Скачать PDF</a>` : ""}
+        <a class="btn line" href="${scheme}">Путь на схеме</a>
+      </div>
+      ${(t.route || []).length ? `<section class="panel"><h2>Как пройти к месту</h2><div class="sub">Орынға қалай жетуге болады</div>
+        <ol>${t.route.map(s => `<li>${esc(s)}</li>`).join("")}</ol>${mapSvg(p, (visit && visit.entrances) || [])}</section>` : ""}
+      <div class="foot">Не публикуйте QR-код в соцсетях: проходит тот, кто покажет его первым.<br>
+        ${[sup.phone, sup.email].filter(Boolean).map(esc).join(" · ")}${sup.site ? ` · <a href="https://${esc(sup.site)}" rel="noopener">${esc(sup.site)}</a>` : ""}</div>`;
   }
 
-  if (!code) return notFound();
-  fetch(`/api/tickets/${encodeURIComponent(code)}`, { cache: "no-store" })
-    .then(r => (r.ok ? r.json() : null))
-    .then(t => (t ? render(t) : notFound()))
-    .catch(() => card.replaceChildren(el("p", "meta", "Не удалось загрузить билет. Обновите страницу.")));
+  if (!code) { app.innerHTML = '<p class="msg">Билет не найден</p>'; return; }
+  Promise.all([
+    fetch(`/api/tickets/${encodeURIComponent(code)}`, { cache: "no-store" }).then(r => (r.ok ? r.json() : null)),
+    fetch("/api/visit").then(r => (r.ok ? r.json() : null)).catch(() => null),
+  ]).then(([t, v]) => {
+    if (!t) { app.innerHTML = '<p class="msg">Билет не найден. Проверьте ссылку или обратитесь в поддержку клуба.</p>'; return; }
+    render(t, v && v.visit);
+  }).catch(() => { app.innerHTML = '<p class="msg">Не удалось загрузить билет. Обновите страницу.</p>'; });
 })();
 </script>
 </body>

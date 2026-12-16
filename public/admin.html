@@ -50,6 +50,15 @@
   .chip.on_sale { color: var(--ok); border-color: var(--ok); }
   .chip.draft { color: var(--mute); border-color: var(--mute); }
   .chip.closed { color: var(--warn); border-color: var(--warn); }
+  .chip.paid { color: var(--ok); border-color: var(--ok); margin-left: 0; }
+  .chip.pending { color: #87cee6; border-color: #87cee6; margin-left: 0; }
+  .chip.failed, .chip.expired, .chip.cancelled { color: var(--mute); border-color: var(--mute); margin-left: 0; }
+  .chip.refund_needed { color: #ff8a8a; border-color: #ff8a8a; margin-left: 0; }
+  .pwbox { background: rgba(240,193,121,.12); border: 1px solid #f0c179; border-radius: 12px; padding: 12px 14px; margin: 10px 0; }
+  .pwbox code { font-size: 20px; letter-spacing: .08em; color: #f0c179; }
+  .acts-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .scanres { font-weight: 700; }
+  .scanres.ok { color: var(--ok); } .scanres.used { color: var(--warn); } .scanres.invalid, .scanres.cancelled, .scanres.wrong_match { color: #ff8a8a; }
 
   main { padding: 20px 24px 60px; min-width: 0; }
   .head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
@@ -164,7 +173,7 @@ textarea.vt { width: 100%; min-height: 76px; resize: vertical; }
   <header class="bar">
     <img class="bar-logo" src="logo-192.png" alt="">
     <b>FC Semey Tickets · админ-панель</b>
-    <nav class="nav"><button class="navbtn active" id="navMatches">Матчи</button><button class="navbtn" id="navBoards">Борты и спонсоры</button><button class="navbtn" id="navVip">Описание VIP-лож</button><button class="navbtn" id="navVisit">Как пройти</button></nav>
+    <nav class="nav"><button class="navbtn active" id="navMatches">Матчи</button><button class="navbtn" id="navBoards">Борты и спонсоры</button><button class="navbtn" id="navVip">Описание VIP-лож</button><button class="navbtn" id="navVisit">Как пройти</button><button class="navbtn" id="navStaff">Валидаторы</button></nav>
     <span class="sp"></span>
     <a href="/" target="_blank" rel="noopener">Открыть сайт ↗</a>
     <button class="btn sm" id="logout">Выйти</button>
@@ -182,6 +191,7 @@ textarea.vt { width: 100%; min-height: 76px; resize: vertical; }
   <section id="boardsView" class="hidden"></section>
   <section id="vipView" class="hidden"></section>
   <section id="visitView" class="hidden"></section>
+  <section id="staffView" class="hidden"></section>
 </div>
 <div id="toast"></div>
 <script src="hall-map.js" defer></script>

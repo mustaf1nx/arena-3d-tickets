@@ -140,6 +140,10 @@
   .modal .summary { font-size: 13px; background: rgba(255,255,255,.06); border-radius: 10px; padding: 10px 12px; margin-top: 12px; line-height: 1.6; }
   .modal .actions { display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; }
   .modal .err { color: #ff9a9a; font-size: 12px; min-height: 16px; margin-top: 6px; }
+  .modal .consent { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0 0; font-size: 13px; line-height: 1.45; opacity: 1; cursor: pointer; }
+  .modal .consent input { width: 18px; height: 18px; flex: none; margin: 1px 0 0; accent-color: #f0c179; }
+  .modal .consent a { color: #87cee6; }
+  .modal .paynote { font-size: 12px; opacity: .7; margin-top: 10px; line-height: 1.5; }
   .toast { position: fixed; left: 50%; top: 84px; transform: translateX(-50%); z-index: 7; background: #10163a; border: 1px solid #ffd27a; color: #fff; padding: 10px 16px; border-radius: 999px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
   .toast.show { opacity: 1; }
   @media (max-width: 760px) { .event { display: none; } .info { width: auto; right: 24px; } }
@@ -316,8 +320,9 @@ async function api(url, opts) {
   if (!r.ok) { const e = new Error((j && j.error) || String(r.status)); e.status = r.status; e.data = j; throw e; }
   return j;
 }
-let matchList = [];
-try { matchList = (await api("/api/matches")).matches; } catch (_) { showFatal("Сервер недоступен. Попробуйте позже."); await new Promise(() => {}); }
+let matchList = [], PAY_MODE = "test", HOLD_MIN = 15;
+try { const r = await api("/api/matches"); matchList = r.matches; PAY_MODE = r.paymentMode || "test"; HOLD_MIN = r.holdMinutes || 15; } catch (_) { showFatal("Сервер недоступен. Попробуйте позже."); await new Promise(() => {}); }
+document.querySelector(".demo-tag").textContent = PAY_MODE === "test" ? "тестовый режим оплаты" : "";
 await splashTick(30, "Загружаем матчи…");
 const wantedMatch = new URLSearchParams(location.search).get("match");
 const firstMatch = matchList.find(m => m.id === wantedMatch) || matchList.find(m => m.status === "on_sale") || matchList[0];
@@ -1877,6 +1882,7 @@ const ORDER_ERRORS = {
   not_available: "Часть мест недоступна, они убраны из корзины", too_many_requests: "Слишком много попыток, подождите минуту",
   storage_unavailable: "Сервис временно недоступен, повторите чуть позже",
   vip_mode: "Эта ложа теперь продаётся иначе, проверьте выбор", bad_vip: "Не удалось разобрать выбор в VIP-ложе", bad_seats: "Проверьте выбранные места (не больше лимита)",
+  consent_required: "Нужно согласие на обработку персональных данных", payment_unavailable: "Платёжная система сейчас недоступна, попробуйте через пару минут",
 };
 function openCheckout() {
   const items = [...selected].map(id => byId.get(id));
@@ -1888,14 +1894,16 @@ function openCheckout() {
   body.innerHTML = `
     <h2>Оформление заказа</h2>
     <form id="form" novalidate>
-      <label for="fname">Имя и фамилия</label><input id="fname" autocomplete="name" maxlength="80">
-      <label for="fphone">Телефон</label><input id="fphone" placeholder="+7 777 000 00 00" autocomplete="tel" maxlength="24">
-      <label for="femail">E-mail (необязательно)</label><input id="femail" type="email" autocomplete="email" maxlength="120">
+      <label for="fname">Фамилия и имя</label><input id="fname" autocomplete="name" maxlength="80">
+      <label for="fphone">Телефон</label><input id="fphone" type="tel" placeholder="+7 777 000 00 00" autocomplete="tel" maxlength="24">
+      <label for="femail">E-mail: сюда придут билеты</label><input id="femail" type="email" autocomplete="email" maxlength="120">
+      <label class="consent"><input type="checkbox" id="fconsent"><span>Согласен(на) на <a href="/privacy" target="_blank" rel="noopener">обработку персональных данных</a></span></label>
       <div class="summary">${list}<br><b>Итого: ${fmt(total)}</b></div>
+      <div class="paynote">Места забронируем на ${HOLD_MIN} минут, пока идёт оплата. После оплаты билеты (PDF с QR-кодами) появятся на сайте, придут на почту и ссылкой в SMS.${PAY_MODE === "test" ? " Сейчас тестовый режим: деньги не списываются." : ""}</div>
       <div class="err" id="ferr"></div>
       <div class="actions">
         <button type="button" class="btn" id="fcancel">Отмена</button>
-        <button type="submit" class="btn primary" id="fpay">Оплатить (демо)</button>
+        <button type="submit" class="btn primary" id="fpay">Перейти к оплате · ${fmt(total)}</button>
       </div>
     </form>`;
   $("modal").classList.remove("hidden");
@@ -1905,37 +1913,20 @@ function openCheckout() {
     const name = $("fname").value.trim(), phone = $("fphone").value.trim(), email = $("femail").value.trim();
     if (name.length < 2) { $("ferr").textContent = ORDER_ERRORS.bad_name; return; }
     if (!/^\+?\d[\d\s()-]{9,19}$/.test(phone)) { $("ferr").textContent = ORDER_ERRORS.bad_phone; return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { $("ferr").textContent = "Укажите e-mail: на него придут билеты"; return; }
+    if (!$("fconsent").checked) { $("ferr").textContent = ORDER_ERRORS.consent_required; return; }
     $("fpay").disabled = true;
+    $("fpay").textContent = "Переходим к оплате…";
     try {
       const res = await api(`/api/matches/${MATCH.id}/orders`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ seats: items.map(s => s.i), vip: vip.map(v => (v.whole ? { box: v.box, whole: true } : { box: v.box, seats: v.seats })), name, phone, email }),
+        body: JSON.stringify({ seats: items.map(s => s.i), vip: vip.map(v => (v.whole ? { box: v.box, whole: true } : { box: v.box, seats: v.seats })), name, phone, email, consent: true }),
       });
-      res.seats.forEach(x => STATE.sold.add(x.i));
-      (res.vip || []).forEach(v => { const cur = vipOf(v.box); v.seats.forEach(n => { if (!cur.sold.includes(n)) cur.sold.push(n); }); });
       selected.clear(); vipSel.clear();
-      body.innerHTML = `
-        <h2>Заказ оформлен (демо)</h2>
-        <p>Номер заказа: <b>${res.orderId}</b></p>
-        <div class="summary">${[...res.seats.map(s => `${s.sector} · ряд ${s.row} · место ${s.seat} — ${fmt(s.price)}`), ...(res.vip || []).map(vipLine)].join("<br>")}<br><b>Итого: ${fmt(res.total)}</b></div>
-        <div class="summary" id="ticketLinks" style="margin-top:10px"></div>
-        <p style="font-size:13px;opacity:.7">Оплата в этой версии демонстрационная: деньги не списываются.</p>
-        <div class="actions"><button class="btn primary" id="fdone">Готово</button></div>`;
-      const tl = $("ticketLinks");
-      const head = document.createElement("div");
-      head.textContent = res.emailTo ? `Билеты отправим на ${res.emailTo}. Сохраните ссылки ниже на случай, если письмо задержится:` : "Откройте билеты по ссылкам и сохраните их. По QR-коду пройдёте на вход:";
-      tl.append(head);
-      for (const t of res.tickets || []) {
-        const a = document.createElement("a");
-        a.href = t.url; a.target = "_blank"; a.rel = "noopener";
-        a.textContent = t.label;
-        a.style.cssText = "display:block;color:#bfeaf7;margin-top:4px";
-        tl.append(a);
-      }
-      $("fdone").onclick = () => { closeModal(); refreshAll(); updateSeatCard(); };
-      refreshAll();
+      location.href = res.payUrl;
     } catch (err) {
       $("fpay").disabled = false;
+      $("fpay").textContent = `Перейти к оплате · ${fmt(total)}`;
       $("ferr").textContent = ORDER_ERRORS[err.message] || "Не удалось оформить заказ";
       if (err.status === 409) { await syncState(); if (selected.size === 0 && vipSel.size === 0) closeModal(); else openCheckout(); }
     }

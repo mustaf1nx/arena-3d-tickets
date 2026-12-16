@@ -9,6 +9,11 @@ const T = require("./lib/tickets");
 const VIS = require("./lib/visit");
 const ACT = require("./lib/activities");
 const MAIL = require("./lib/mailer");
+const SMS = require("./lib/sms");
+const PAY = require("./lib/payments");
+const PDF = require("./lib/ticket-pdf");
+const STAFF = require("./lib/staff");
+const { qrText, qrMatrix } = require("./lib/qr-art");
 const QRCode = require("qrcode");
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -23,7 +28,10 @@ if (!SESSION_SECRET) {
 if (!ADMIN_PASSWORD) console.warn("ADMIN_PASSWORD не задан: вход в админ-панель отключён");
 if (!STAFF_PASSWORD) console.warn("STAFF_PASSWORD не задан: сканер на входе отключён");
 
-let state = { matches: [], orders: [], boards: B.defaultBoards(), vipInfo: VI.defaultInfo(), visit: VIS.defaultVisit() };
+const HOLD_MIN = Math.min(60, Math.max(5, Number(process.env.PAYMENT_HOLD_MIN) || 15));   // сколько минут места держатся за неоплаченным заказом
+// заказ: pending (ждёт оплату, места заняты) → paid | failed | expired; paid → cancelled; оплата после потери мест → refund_needed
+const ACTIVE = new Set(["paid", "pending"]);
+let state = { matches: [], orders: [], boards: B.defaultBoards(), vipInfo: VI.defaultInfo(), visit: VIS.defaultVisit(), validators: [], scans: [] };
 const mediaIds = new Map();   // id картинки -> время загрузки
 const mediaHas = id => mediaIds.has(id);
 const ticketIndex = new Map();     // код билета -> заказ
@@ -43,7 +51,7 @@ function rebuildIndex() {
   soldByMatch.clear(); vipSold.clear(); ticketIndex.clear();
   for (const o of state.orders) {
     for (const tk of o.tickets || []) ticketIndex.set(tk.code, o);
-    if (o.status === "cancelled") continue;
+    if (!ACTIVE.has(o.status)) continue;
     let set = soldByMatch.get(o.matchId);
     if (!set) soldByMatch.set(o.matchId, set = new Set());
     for (const s of o.seats) set.add(s.i);
@@ -75,9 +83,11 @@ function matchStats(m) {
   const closed = new Set(m.closedSectors);
   let capacity = 0;
   for (const s of L.SEATS) if (!s.flag && !closed.has(s.sector)) capacity++;
-  let orders = 0, revenue = 0;
+  let orders = 0, revenue = 0, pending = 0;
   for (const o of state.orders) {
-    if (o.matchId !== m.id || o.status === "cancelled") continue;
+    if (o.matchId !== m.id) continue;
+    if (o.status === "pending") pending++;
+    if (o.status !== "paid") continue;
     orders++; revenue += o.total;
   }
   const bySector = {};
@@ -90,7 +100,7 @@ function matchStats(m) {
     vipSoldCount += c;
     if (c) bySector[n] = c;
   }
-  return { capacity, soldReal: realSold(m.id).size + vipSoldCount, soldDemo: L.demoSoldSet(m).size, orders, revenue, bySector };
+  return { capacity, soldReal: realSold(m.id).size + vipSoldCount, soldDemo: L.demoSoldSet(m).size, orders, pending, revenue, bySector };
 }
 
 // ---------- сессии админа ----------
@@ -168,7 +178,7 @@ app.get("/healthz", (req, res) => res.json({ ok: true, store: store.mode() }));
 // ---------- публичное API ----------
 app.get("/api/matches", (req, res) => {
   const list = state.matches.filter(m => m.status !== "draft").sort((a, b) => a.startsAt.localeCompare(b.startsAt)).map(publicInfo);
-  res.json({ matches: list });
+  res.json({ matches: list, paymentMode: PAY.mode(), holdMinutes: HOLD_MIN });
 });
 
 app.get("/api/matches/:id/state", (req, res) => {
@@ -223,12 +233,14 @@ app.post("/api/matches/:id/orders", limiter("order", Number(process.env.ORDER_RA
   if (m.status !== "on_sale") return res.status(409).json({ error: "sales_closed" });
 
   const b = req.body || {};
-  const name = typeof b.name === "string" ? b.name.trim() : "";
+  const name = typeof b.name === "string" ? b.name.trim().replace(/\s+/g, " ") : "";
   const phone = typeof b.phone === "string" ? b.phone.trim() : "";
   const email = typeof b.email === "string" ? b.email.trim() : "";
   if (name.length < 2 || name.length > 80) return res.status(400).json({ error: "bad_name" });
   if (!PHONE_RE.test(phone)) return res.status(400).json({ error: "bad_phone" });
-  if (email && (email.length > 120 || !EMAIL_RE.test(email))) return res.status(400).json({ error: "bad_email" });
+  if (!email || email.length > 120 || !EMAIL_RE.test(email)) return res.status(400).json({ error: "bad_email" });
+  if (b.consent !== true) return res.status(400).json({ error: "consent_required" });
+  if (!PAY.configured()) return res.status(503).json({ error: "payment_unavailable" });
   const ids = Array.isArray(b.seats) ? b.seats : [];
   const vipReq = Array.isArray(b.vip) ? b.vip : [];
   if (!ids.every(i => Number.isInteger(i) && i >= 0 && i < L.SEATS.length) || new Set(ids).size !== ids.length || vipReq.length > L.VIP_NAMES.length)
@@ -274,18 +286,17 @@ app.post("/api/matches/:id/orders", limiter("order", Number(process.env.ORDER_RA
 
   const seats = ids.map(i => { const s = L.SEATS[i]; return { i, sector: s.sector, row: s.row, seat: s.seat, price: L.seatPrice(m, s) }; });
   const total = seats.reduce((a, s) => a + s.price, 0) + vipItems.reduce((a, v) => a + v.price, 0);
+  const now = new Date(), base = publicBase(req);
   const order = {
     id: "FC-" + crypto.randomBytes(4).toString("hex").toUpperCase(),
     matchId: m.id, seats, vip: vipItems, total,
-    name, phone, email, status: "paid", payment: "demo", createdAt: new Date().toISOString(),
+    name, phone, email, status: "pending", createdAt: now.toISOString(), consentAt: now.toISOString(),
+    accessKey: crypto.randomBytes(16).toString("hex"), base, tickets: [],
+    payment: { provider: PAY.mode(), status: "new", token: crypto.randomBytes(12).toString("hex"), expiresAt: new Date(now.getTime() + HOLD_MIN * 60e3).toISOString() },
   };
-  order.tickets = T.issueTickets(order, TICKET_SECRET);
+  // места держатся за заказом, пока идёт оплата; билеты выпускаются только после подтверждения оплаты
   state.orders.push(order);
-  order.tickets.forEach(tk => ticketIndex.set(tk.code, order));
-  let set = soldByMatch.get(m.id);
-  if (!set) soldByMatch.set(m.id, set = new Set());
-  ids.forEach(i => set.add(i));
-  vipItems.forEach(v => addVipSold(m.id, v.box, v.seats));
+  rebuildIndex();
   try {
     await store.save(state);
   } catch (err) {
@@ -293,21 +304,202 @@ app.post("/api/matches/:id/orders", limiter("order", Number(process.env.ORDER_RA
     console.error("order save failed:", err.message);
     return res.status(503).json({ error: "storage_unavailable" });
   }
-  const base = publicBase(req);
-  res.status(201).json({ orderId: order.id, total: order.total, seats, vip: vipItems, emailTo: email || null,
-    tickets: order.tickets.map(tk => ({ code: tk.code, label: tk.label, url: `${base}/t/${tk.code}` })) });
-  if (email) deliverTickets(order, m, base);
+  try {
+    order.payment.url = await PAY.createPayment({ order, base });
+  } catch (err) {
+    console.error(`платёж для ${order.id} не создан:`, err.message);
+    order.status = "failed"; order.payment.status = "error"; order.payment.error = String(err.message).slice(0, 200);
+    rebuildIndex();
+    await store.save(state).catch(e => console.error("save failed order:", e.message));
+    return res.status(502).json({ error: "payment_unavailable" });
+  }
+  await store.save(state).catch(err => console.error("save pay url:", err.message));
+  res.status(201).json({ orderId: order.id, total, seats, vip: vipItems, status: order.status, payUrl: order.payment.url,
+    orderUrl: orderUrl(order), expiresAt: order.payment.expiresAt });
+});
+
+// ---------- оплата: подтверждение, истечение брони, страница заказа ----------
+const orderUrl = o => `${o.base || ""}/order/${o.id}/${o.accessKey}`;
+const PROCESSING = new Set(["new", "processed", "threeds_waiting", "threeds_received", "holded", "retry", "authorized"]);
+const DECLINED = new Set(["failed", "error", "canceled"]);
+
+// места заказа заняты кем-то ещё (нужно, если оплата пришла после того, как бронь истекла)
+function seatsConflict(o) {
+  const m = findMatch(o.matchId);
+  if (!m) return true;
+  const taken = new Set(L.demoSoldSet(m)), vipTaken = new Map();
+  for (const x of state.orders) {
+    if (x === o || x.matchId !== o.matchId || !ACTIVE.has(x.status)) continue;
+    x.seats.forEach(s => taken.add(s.i));
+    for (const v of x.vip || []) { if (!vipTaken.has(v.box)) vipTaken.set(v.box, new Set()); v.seats.forEach(n => vipTaken.get(v.box).add(n)); }
+  }
+  const closed = new Set(m.closedSectors);
+  if (o.seats.some(s => taken.has(s.i) || closed.has(s.sector))) return true;
+  return (o.vip || []).some(v => v.seats.some(n => vipTaken.has(v.box) && vipTaken.get(v.box).has(n)));
+}
+
+// Применяет статус платежа к заказу. p: { code, transactionId, maskedPan, amount, ips }
+async function applyPayment(o, p) {
+  const code = String(p.code || "");
+  const prev = JSON.stringify({ status: o.status, payment: o.payment });
+  o.payment = { ...o.payment, status: code || o.payment.status, updatedAt: new Date().toISOString(),
+    transactionId: p.transactionId ?? o.payment.transactionId, maskedPan: p.maskedPan || o.payment.maskedPan, ips: p.ips || o.payment.ips };
+  let paidNow = false;
+  if (code === "success") {
+    if (o.status === "paid") { /* повторный callback */ }
+    else if (p.amount !== undefined && p.amount !== null && Math.round(Number(p.amount)) !== o.total) {
+      o.status = "refund_needed"; o.payment.problem = `сумма оплаты ${p.amount} не совпадает с заказом ${o.total}`;
+    } else if (o.status === "cancelled" || o.status === "refund_needed" || ((o.status === "expired" || o.status === "failed") && seatsConflict(o))) {
+      o.status = "refund_needed"; o.payment.problem = "оплата пришла, когда места уже недоступны";
+    } else {
+      o.status = "paid"; o.paidAt = new Date().toISOString();
+      o.tickets = T.issueTickets(o, TICKET_SECRET);
+      paidNow = true;
+    }
+  } else if (DECLINED.has(code) && o.status === "pending") {
+    o.status = "failed";
+  } else if ((code === "refund" || code === "refund_waiting") && o.status === "paid") {
+    o.status = "cancelled"; o.cancelledAt = new Date().toISOString(); o.cancelReason = "возврат оплаты";
+  }
+  if (JSON.stringify({ status: o.status, payment: o.payment }) === prev) return o;
+  rebuildIndex();
+  await store.save(state);
+  if (paidNow) deliverTickets(o);
+  return o;
+}
+
+// бронь без оплаты снимается по истечении времени; в боевом режиме перед этим спрашиваем статус у Tarlan
+async function sweepPending() {
+  const now = Date.now();
+  let changed = false;
+  for (const o of state.orders) {
+    if (o.status !== "pending" || !o.payment || new Date(o.payment.expiresAt).getTime() > now) continue;
+    if (o.payment.provider === "tarlan") {
+      try {
+        const s = await PAY.checkStatus(o.id);
+        if (s && s.code && s.code !== o.payment.status) { await applyPayment(o, s); if (o.status !== "pending") continue; }
+        if (s && PROCESSING.has(s.code) && s.code !== "new" && now - new Date(o.payment.expiresAt).getTime() < 15 * 60e3) continue;   // клиент ещё платит
+      } catch (err) { console.error(`статус оплаты ${o.id}:`, err.message); continue; }
+    }
+    o.status = "expired"; o.payment.status = o.payment.status === "new" ? "expired" : o.payment.status;
+    changed = true;
+  }
+  if (changed) { rebuildIndex(); await store.save(state).catch(err => console.error("save sweep:", err.message)); }
+}
+
+function orderByKey(id, key) {
+  const o = state.orders.find(x => x.id === id);
+  return o && o.accessKey && sameSecret(String(key || ""), o.accessKey) ? o : null;
+}
+const maskEmail = e => (e ? e.replace(/^(.{1,2})[^@]*(@.*)$/, "$1•••$2") : "");
+const maskPhone = p => { const d = String(p || "").replace(/\D/g, ""); return d.length >= 6 ? `+${d.slice(0, 1)} ••• ••• ${d.slice(-4, -2)} ${d.slice(-2)}` : ""; };
+function orderView(o) {
+  const m = findMatch(o.matchId);
+  const paid = o.status === "paid";
+  return {
+    id: o.id, status: o.status, total: o.total, createdAt: o.createdAt, paidAt: o.paidAt || null,
+    expiresAt: o.payment && o.payment.expiresAt, payUrl: o.status === "pending" && o.payment ? o.payment.url : null,
+    paymentMode: o.payment ? o.payment.provider : "demo", maskedPan: o.payment && o.payment.maskedPan || null,
+    holder: o.name, email: maskEmail(o.email), phone: maskPhone(o.phone),
+    items: [...o.seats.map(s => ({ label: `Сектор ${s.sector} · ряд ${s.row} · место ${s.seat}`, price: s.price })),
+      ...(o.vip || []).map(v => ({ label: v.whole ? `${v.box} · ложа целиком (${v.seats.length} гостей)` : `${v.box} · места ${v.seats.join(", ")}`, price: v.price }))],
+    tickets: paid ? o.tickets.map(tk => ({ code: tk.code, label: tk.label, url: `/t/${tk.code}`, status: ticketStatus(o, tk) })) : [],
+    pdfUrl: paid ? `/api/orders/${o.id}/${o.accessKey}/tickets.pdf` : null,
+    delivery: o.delivery || null,
+    match: m ? { id: m.id, title: m.title, venue: m.venue, startsAt: m.startsAt } : null,
+    support: { phone: state.visit.supportPhone, email: state.visit.supportEmail },
+  };
+}
+
+app.get("/order/:id/:key", (req, res) => res.sendFile(path.join(__dirname, "public", "order.html")));
+app.get("/api/orders/:id/:key", limiter("order-view", 240, 60e3), async (req, res) => {
+  const o = orderByKey(req.params.id, req.params.key);
+  if (!o) return res.status(404).json({ error: "not_found" });
+  // вернулись с оплаты раньше callback: спрашиваем Tarlan сами, не чаще раза в 5 секунд
+  if (o.status === "pending" && o.payment.provider === "tarlan" && Date.now() - (o.payment.checkedAt || 0) > 5000) {
+    o.payment.checkedAt = Date.now();
+    try { const s = await PAY.checkStatus(o.id); if (s && s.code) await applyPayment(o, s); }
+    catch (err) { console.error(`статус оплаты ${o.id}:`, err.message); }
+  }
+  res.json(orderView(o));
+});
+app.get("/api/orders/:id/:key/tickets.pdf", limiter("pdf", 60, 60e3), async (req, res) => {
+  const o = orderByKey(req.params.id, req.params.key);
+  if (!o || o.status !== "paid") return res.status(404).json({ error: "not_found" });
+  sendPdf(res, await ticketsPdf(o, o.tickets), `FC-Semey-${o.id}.pdf`);
+});
+
+// callback Tarlan Payments: подпись проверяется; без неё в боевом режиме статус перепроверяется запросом в Tarlan
+app.post("/api/payments/tarlan/callback", async (req, res) => {
+  const body = req.body || {};
+  const o = state.orders.find(x => x.id === String(body.project_reference_id || ""));
+  let info = null;
+  if (PAY.verifyCallback(body, req.headers.authorization)) {
+    info = { code: body.status_code, transactionId: body.transaction_id, maskedPan: body.masked_pan, amount: body.amount, ips: body.ips };
+  } else if (o && PAY.mode() === "tarlan") {
+    try { info = await PAY.checkStatus(o.id); } catch (err) { console.error("callback recheck:", err.message); return res.status(503).json({ error: "recheck_failed" }); }
+  }
+  if (!info) return res.status(401).json({ error: "bad_signature" });
+  if (!o) return res.json({ ok: false, error: "order_not_found" });
+  try { await applyPayment(o, info); } catch (err) { console.error("apply payment:", err.message); return res.status(503).json({ error: "storage_unavailable" }); }
+  res.json({ ok: true, status: o.status });
+});
+
+// тестовая оплата: страница как форма Tarlan, кнопки «Оплатить» и «Отказ»; работает только без боевого Tarlan
+function testPayOrder(req) {
+  if (PAY.mode() !== "test") return null;
+  const o = state.orders.find(x => x.id === req.params.id);
+  return o && o.payment && o.payment.provider === "test" && sameSecret(String(req.params.token || ""), o.payment.token) ? o : null;
+}
+app.get("/pay/test/:id/:token", (req, res) => res.sendFile(path.join(__dirname, "public", "pay-test.html")));
+app.get("/api/pay/test/:id/:token", (req, res) => {
+  const o = testPayOrder(req);
+  if (!o) return res.status(404).json({ error: "not_found" });
+  const m = findMatch(o.matchId);
+  res.json({ orderId: o.id, amount: o.total, status: o.status, description: `Билеты: ${m ? m.title : ""}`, expiresAt: o.payment.expiresAt, returnUrl: orderUrl(o) });
+});
+app.post("/api/pay/test/:id/:token", limiter("testpay", 30, 60e3), async (req, res) => {
+  const o = testPayOrder(req);
+  if (!o) return res.status(404).json({ error: "not_found" });
+  const result = req.body && req.body.result === "success" ? "success" : "failed";
+  if (o.status !== "pending") return res.status(409).json({ error: "not_pending", status: o.status, returnUrl: orderUrl(o) });
+  const cb = PAY.testCallback(o, result);
+  if (!PAY.verifyCallback(cb.body, cb.auth)) return res.status(500).json({ error: "signature" });
+  try { await applyPayment(o, { code: cb.body.status_code, transactionId: cb.body.transaction_id, maskedPan: cb.body.masked_pan, amount: cb.body.amount, ips: cb.body.ips }); }
+  catch (err) { console.error("test pay:", err.message); return res.status(503).json({ error: "storage_unavailable" }); }
+  res.json({ status: o.status, returnUrl: orderUrl(o) });
 });
 
 // ---------- рекламные борты и картинки ----------
 // ---------- билеты: выдача, ссылки, вход ----------
-async function deliverTickets(order, m, base) {
-  let status = "failed";
+const tierOf = sec => (L.SECTORS[sec] ? L.SECTORS[sec].tier : "upper");
+const ticketBase = o => process.env.PUBLIC_URL ? process.env.PUBLIC_URL.replace(/\/+$/, "") : (o.base || "");
+function ticketsPdf(o, tickets) {
+  const m = findMatch(o.matchId) || { title: "Матч", startsAt: o.createdAt, venue: "" };
+  return PDF.renderTickets(tickets.map(tk => ({ code: tk.code, label: tk.label, place: T.placeOf(tk) })), {
+    match: m, visit: state.visit, base: ticketBase(o), order: { id: o.id, name: o.name },
+    routeFor: (v, label) => VIS.routeFor(v, label, tierOf), entrancesFor: VIS.entrancesFor, tierOf, vipSector: VIS.VIP_SECTOR,
+  });
+}
+function sendPdf(res, buf, filename) {
+  res.set({ "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${filename}"`, "Cache-Control": "private, no-store" });
+  res.send(buf);
+}
+// после оплаты: письмо с PDF и SMS со ссылкой на заказ. Ошибки не мешают покупке: билеты всегда есть на странице заказа.
+async function deliverTickets(order) {
+  const m = findMatch(order.matchId);
+  const base = ticketBase(order), link = orderUrl(order);
+  const delivery = { email: "failed", sms: "failed", at: new Date().toISOString() };
   try {
-    status = await MAIL.sendTickets({ to: order.email, orderId: order.id, name: order.name, match: m, tickets: order.tickets, base, pretty: T.pretty });
-  } catch (err) { console.error("письмо с билетами не отправлено:", err.message); }
-  order.delivery = { email: status, at: new Date().toISOString() };
+    const pdf = MAIL.enabled() ? await ticketsPdf(order, order.tickets) : null;
+    delivery.email = await MAIL.sendTickets({ to: order.email, order, match: m, tickets: order.tickets, base, orderUrl: link, pdf, qrText, pretty: T.pretty });
+  } catch (err) { console.error(`письмо по ${order.id} не отправлено:`, err.message); }
+  try {
+    delivery.sms = await SMS.send(order.phone, SMS.ticketsText({ orderId: order.id, title: m ? m.title : "", link }));
+  } catch (err) { console.error(`SMS по ${order.id} не отправлено:`, err.message); }
+  order.delivery = delivery;
   try { await store.save(state); } catch (err) { console.error("save delivery:", err.message); }
+  return delivery;
 }
 function ticketOf(code) {
   const c = T.verify(code, TICKET_SECRET);
@@ -315,56 +507,116 @@ function ticketOf(code) {
   const tk = o ? o.tickets.find(x => x.code === c) : null;
   return tk ? { o, t: tk, m: findMatch(o.matchId) || null } : null;
 }
-const ticketStatus = (o, tk) => (o.status === "cancelled" ? "cancelled" : tk.usedAt ? "used" : "valid");
+const ticketStatus = (o, tk) => (o.status !== "paid" ? "cancelled" : tk.usedAt ? "used" : "valid");
 function ticketView({ o, t: tk, m }) {
+  const place = T.placeOf(tk);
+  const sector = place.kind === "seat" ? place.sector : VIS.VIP_SECTOR[place.box] || "*";
+  const v = state.visit;
   return {
-    code: tk.code, label: tk.label, status: ticketStatus(o, tk),
-    route: VIS.routeFor(state.visit, tk.label, sec => (L.SECTORS[sec] ? L.SECTORS[sec].tier : "upper")), usedAt: tk.usedAt, usedBy: tk.usedBy, orderId: o.id, holder: o.name,
+    code: tk.code, label: tk.label, status: ticketStatus(o, tk), place,
+    tier: place.kind === "vip" ? "vip" : place.kind === "seat" ? tierOf(place.sector) : null,
+    entrances: VIS.entrancesFor(v, sector).map(e => e.name),
+    route: VIS.routeFor(v, tk.label, tierOf), usedAt: tk.usedAt, usedBy: tk.usedBy, usedStaff: tk.usedStaff || null, orderId: o.id, holder: o.name,
     match: m ? { id: m.id, title: m.title, home: m.home, away: m.away, venue: m.venue, startsAt: m.startsAt } : null,
+    venue: { name: v.venueName, address: v.address, doorsOpen: v.doorsOpen }, support: { phone: v.supportPhone, email: v.supportEmail, site: v.site },
   };
 }
 app.get("/t/:code", (req, res) => res.sendFile(path.join(__dirname, "public", "ticket.html")));
 app.get("/api/tickets/:code", limiter("ticket", 120, 60e3), (req, res) => {
   const x = ticketOf(req.params.code);
   if (!x) return res.status(404).json({ error: "not_found" });
-  res.json(ticketView(x));
+  const m = qrMatrix(qrText(publicBase(req), x.t.code));
+  res.json({ ...ticketView(x), qr: { n: m.n, bits: m.bits, hole: m.hole }, pdfUrl: `/api/tickets/${x.t.code}/ticket.pdf` });
 });
 app.get("/api/tickets/:code/qr.png", async (req, res) => {
   const x = ticketOf(req.params.code);
   if (!x) return res.status(404).end();
-  const png = await QRCode.toBuffer(`${publicBase(req)}/t/${x.t.code}`, { type: "png", margin: 1, width: 320 });
+  const png = await QRCode.toBuffer(qrText(publicBase(req), x.t.code), { type: "png", margin: 1, width: 320, errorCorrectionLevel: "M" });
   res.set("Content-Type", "image/png");
   res.send(png);
 });
+app.get("/api/tickets/:code/ticket.pdf", limiter("pdf", 60, 60e3), async (req, res) => {
+  const x = ticketOf(req.params.code);
+  if (!x || x.o.status !== "paid") return res.status(404).json({ error: "not_found" });
+  sendPdf(res, await ticketsPdf(x.o, [x.t]), `FC-Semey-${T.pretty(x.t.code)}.pdf`);
+});
 
+// Сотрудники на входе: свой логин и пароль у каждого валидатора (создаёт админ) или общий STAFF_PASSWORD без логина.
+// Токен хранит, кто вошёл; отключённый в админке валидатор теряет доступ сразу.
+function makeStaffToken(vid) {
+  const payload = `${Date.now() + 14 * 3600e3}~${vid}`;
+  return payload + "." + sign("staff:" + payload);
+}
+function staffFromToken(token) {
+  if (typeof token !== "string") return null;
+  const i = token.lastIndexOf(".");
+  if (i < 0) return null;
+  const payload = token.slice(0, i), good = Buffer.from(sign("staff:" + payload)), got = Buffer.from(token.slice(i + 1));
+  if (good.length !== got.length || !crypto.timingSafeEqual(good, got)) return null;
+  const [exp, vid] = payload.split("~");
+  if (!(Number(exp) > Date.now())) return null;
+  if (vid === "shared") return STAFF_PASSWORD ? { id: "shared", name: "Общий вход" } : null;
+  const v = state.validators.find(x => x.id === vid && x.active);
+  return v ? { id: v.id, name: v.name } : null;
+}
 function requireStaff(req, res, next) {
-  if (!validToken(cookieOf(req, "fc_staff")) && !validToken(cookieOf(req, "fc_admin"))) return res.status(401).json({ error: "unauthorized" });
+  req.staff = staffFromToken(cookieOf(req, "fc_staff")) || (validToken(cookieOf(req, "fc_admin")) ? { id: "admin", name: "Администратор" } : null);
+  if (!req.staff) return res.status(401).json({ error: "unauthorized" });
   next();
 }
-app.post("/api/staff/login", limiter("staff-login", 8, 10 * 60e3), (req, res) => {
-  if (!STAFF_PASSWORD) return res.status(503).json({ error: "staff_disabled" });
-  if (!sameSecret(req.body && req.body.password, STAFF_PASSWORD)) return res.status(401).json({ error: "bad_password" });
+app.post("/api/staff/login", limiter("staff-login", 15, 10 * 60e3), async (req, res) => {
+  const b = req.body || {};
+  const login = typeof b.login === "string" ? b.login.trim().toLowerCase() : "";
+  let vid = null;
+  if (login) {
+    const v = state.validators.find(x => x.login === login && x.active);
+    if (!v || !STAFF.checkPassword(v, b.password)) return res.status(401).json({ error: "bad_password" });
+    vid = v.id; v.lastLoginAt = new Date().toISOString();
+    store.save(state).catch(err => console.error("save login:", err.message));
+  } else {
+    if (!STAFF_PASSWORD && !state.validators.length) return res.status(503).json({ error: "staff_disabled" });
+    if (!sameSecret(b.password, STAFF_PASSWORD)) return res.status(401).json({ error: "bad_password" });
+    vid = "shared";
+  }
   const secure = req.secure ? "; Secure" : "";
-  res.set("Set-Cookie", `fc_staff=${encodeURIComponent(makeToken())}; HttpOnly; SameSite=Strict; Path=/api/staff; Max-Age=43200${secure}`);
+  res.set("Set-Cookie", `fc_staff=${encodeURIComponent(makeStaffToken(vid))}; HttpOnly; SameSite=Strict; Path=/api/staff; Max-Age=50400${secure}`);
+  res.json({ ok: true });
+});
+app.post("/api/staff/logout", (req, res) => {
+  res.set("Set-Cookie", "fc_staff=; HttpOnly; SameSite=Strict; Path=/api/staff; Max-Age=0");
   res.json({ ok: true });
 });
 app.get("/api/staff/me", requireStaff, (req, res) => {
   const matches = state.matches.filter(m => m.status !== "draft").sort((a, b) => a.startsAt.localeCompare(b.startsAt))
     .map(m => ({ id: m.id, title: m.title, startsAt: m.startsAt, venue: m.venue, status: m.status }));
-  res.json({ ok: true, matches });
+  res.json({ ok: true, staff: req.staff, matches });
 });
+// журнал проверок: последние 5000 сканирований, отказы сохраняются вместе со следующей записью
+const SCAN_LOG_MAX = 5000;
+let scanSaveTimer = null;
+function logScan(entry) {
+  state.scans.push(entry);
+  if (state.scans.length > SCAN_LOG_MAX) state.scans.splice(0, state.scans.length - SCAN_LOG_MAX);
+}
+function saveScansSoon() {
+  if (scanSaveTimer) return;
+  scanSaveTimer = setTimeout(() => { scanSaveTimer = null; store.save(state).catch(err => console.error("save scans:", err.message)); }, 5000);
+}
 app.post("/api/staff/checkin", requireStaff, limiter("checkin", 600, 60e3), async (req, res) => {
   const b = req.body || {};
   const match = findMatch(typeof b.matchId === "string" ? b.matchId : "");
   if (!match || match.status === "draft") return res.status(400).json({ error: "bad_match" });
   const gate = typeof b.gate === "string" ? b.gate.trim().slice(0, 30) : "";
   const x = ticketOf(b.code);
-  if (!x) return res.json({ result: "invalid" });
-  if (x.o.status === "cancelled") return res.json({ result: "cancelled", ticket: ticketView(x) });
-  if (x.t.matchId !== match.id) return res.json({ result: "wrong_match", ticket: ticketView(x) });
-  if (x.t.usedAt) return res.json({ result: "used", ticket: ticketView(x) });
-  x.t.usedAt = new Date().toISOString(); x.t.usedBy = gate || "вход";
-  if (!await persist(res, null, () => { x.t.usedAt = null; x.t.usedBy = null; })) return;
+  const entry = { at: new Date().toISOString(), matchId: match.id, gate: gate || "вход", staff: req.staff.name, code: x ? x.t.code : null, label: x ? x.t.label : null };
+  const reply = result => { logScan({ ...entry, result }); saveScansSoon(); return res.json({ result, ...(x ? { ticket: ticketView(x) } : {}) }); };
+  if (!x) return reply("invalid");
+  if (x.o.status !== "paid") return reply("cancelled");
+  if (x.t.matchId !== match.id) return reply("wrong_match");
+  if (x.t.usedAt) return reply("used");
+  x.t.usedAt = entry.at; x.t.usedBy = gate || "вход"; x.t.usedStaff = req.staff.name;
+  logScan({ ...entry, result: "ok" });
+  if (!await persist(res, null, () => { x.t.usedAt = null; x.t.usedBy = null; x.t.usedStaff = null; state.scans.pop(); })) return;
   res.json({ result: "ok", ticket: ticketView(x) });
 });
 
@@ -486,8 +738,14 @@ admin.delete("/matches/:id", async (req, res) => {
   res.json({ ok: true });
 });
 
-const labelOrder = o => ({ ...o, seatsText: [...o.seats.map(s => `${s.sector}·${s.row}·${s.seat}`),
-  ...(o.vip || []).map(v => (v.whole ? `${v.box} целиком` : `${v.box}·места ${v.seats.join(",")}`))].join(", "), ticketsTotal: (o.tickets || []).length, ticketsUsed: (o.tickets || []).filter(tk => tk.usedAt).length });
+const ORDER_STATUS_TEXT = { paid: "оплачен", pending: "ждёт оплату", failed: "оплата не прошла", expired: "бронь истекла", cancelled: "отменён", refund_needed: "нужен возврат" };
+const labelOrder = o => {
+  const { accessKey, base, ...rest } = o;
+  const payment = o.payment && typeof o.payment === "object" ? { ...o.payment, token: undefined } : { provider: "demo", status: "success" };
+  return { ...rest, payment, orderUrl: orderUrl(o), statusText: ORDER_STATUS_TEXT[o.status] || o.status,
+    seatsText: [...o.seats.map(s => `${s.sector}·${s.row}·${s.seat}`), ...(o.vip || []).map(v => (v.whole ? `${v.box} целиком` : `${v.box}·места ${v.seats.join(",")}`))].join(", "),
+    ticketsTotal: (o.tickets || []).length, ticketsUsed: (o.tickets || []).filter(tk => tk.usedAt).length };
+};
 admin.get("/orders", (req, res) => {
   const mid = typeof req.query.matchId === "string" ? req.query.matchId : null;
   const list = state.orders.filter(o => !mid || o.matchId === mid).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 500);
@@ -498,11 +756,81 @@ admin.get("/orders", (req, res) => {
 admin.post("/orders/:id/cancel", async (req, res) => {
   const o = state.orders.find(x => x.id === req.params.id);
   if (!o) return res.status(404).json({ error: "not_found" });
-  if (o.status === "cancelled") return res.status(409).json({ error: "already_cancelled" });
+  if (!ACTIVE.has(o.status)) return res.status(409).json({ error: "already_cancelled" });
+  const prev = o.status;
   o.status = "cancelled"; o.cancelledAt = new Date().toISOString();
   rebuildIndex();
-  if (!await persist(res, null, () => { o.status = "paid"; delete o.cancelledAt; })) return;
+  if (!await persist(res, null, () => { o.status = prev; delete o.cancelledAt; })) return;
   res.json(labelOrder(o));
+});
+admin.post("/orders/:id/resend", limiter("resend", 30, 60e3), async (req, res) => {
+  const o = state.orders.find(x => x.id === req.params.id);
+  if (!o) return res.status(404).json({ error: "not_found" });
+  if (o.status !== "paid" || !(o.tickets || []).length) return res.status(409).json({ error: "not_paid" });
+  if (!o.accessKey) { o.accessKey = crypto.randomBytes(16).toString("hex"); o.base = o.base || publicBase(req); }
+  const delivery = await deliverTickets(o);
+  res.json({ delivery, orderUrl: orderUrl(o) });
+});
+admin.post("/orders/:id/check-payment", async (req, res) => {
+  const o = state.orders.find(x => x.id === req.params.id);
+  if (!o) return res.status(404).json({ error: "not_found" });
+  if (!o.payment || o.payment.provider !== "tarlan") return res.status(409).json({ error: "not_tarlan" });
+  try { const s = await PAY.checkStatus(o.id); if (s && s.code) await applyPayment(o, s); res.json({ tarlan: s, order: labelOrder(o) }); }
+  catch (err) { res.status(502).json({ error: "tarlan_unavailable", message: String(err.message).slice(0, 200) }); }
+});
+
+// ---------- валидаторы и журнал проверок ----------
+admin.get("/validators", (req, res) => res.json({ validators: state.validators.map(STAFF.publicValidator), sharedPassword: !!STAFF_PASSWORD }));
+admin.post("/validators", async (req, res) => {
+  const { errors, name, login } = STAFF.cleanValidator(req.body || {}, state.validators);
+  if (errors.length) return res.status(400).json({ error: "validation", details: errors });
+  if (state.validators.length >= 100) return res.status(409).json({ error: "too_many" });
+  const password = STAFF.newPassword();
+  const v = { id: L.newId("v_"), name, login, active: true, createdAt: new Date().toISOString(), ...STAFF.hashPassword(password) };
+  state.validators.push(v);
+  if (!await persist(res, null, () => state.validators.pop())) return;
+  res.status(201).json({ validator: STAFF.publicValidator(v), password });
+});
+admin.post("/validators/:id/password", async (req, res) => {
+  const v = state.validators.find(x => x.id === req.params.id);
+  if (!v) return res.status(404).json({ error: "not_found" });
+  const old = { salt: v.salt, hash: v.hash }, password = STAFF.newPassword();
+  Object.assign(v, STAFF.hashPassword(password));
+  if (!await persist(res, null, () => Object.assign(v, old))) return;
+  res.json({ validator: STAFF.publicValidator(v), password });
+});
+admin.patch("/validators/:id", async (req, res) => {
+  const v = state.validators.find(x => x.id === req.params.id);
+  if (!v) return res.status(404).json({ error: "not_found" });
+  const b = req.body || {}, old = { name: v.name, active: v.active };
+  if (typeof b.active === "boolean") v.active = b.active;
+  if (b.name !== undefined) {
+    const name = typeof b.name === "string" ? b.name.trim().slice(0, 60) : "";
+    if (name.length < 2) return res.status(400).json({ error: "validation", details: ["Укажите имя валидатора"] });
+    v.name = name;
+  }
+  if (!await persist(res, null, () => Object.assign(v, old))) return;
+  res.json({ validator: STAFF.publicValidator(v) });
+});
+admin.delete("/validators/:id", async (req, res) => {
+  const idx = state.validators.findIndex(x => x.id === req.params.id);
+  if (idx < 0) return res.status(404).json({ error: "not_found" });
+  const [v] = state.validators.splice(idx, 1);
+  if (!await persist(res, null, () => state.validators.splice(idx, 0, v))) return;
+  res.json({ ok: true });
+});
+admin.get("/scans", (req, res) => {
+  const mid = typeof req.query.matchId === "string" ? req.query.matchId : null;
+  const list = state.scans.filter(s => !mid || s.matchId === mid);
+  const summary = { total: list.length, ok: 0, byResult: {}, byGate: {}, byStaff: {} };
+  for (const s of list) {
+    summary.byResult[s.result] = (summary.byResult[s.result] || 0) + 1;
+    if (s.result !== "ok") continue;
+    summary.ok++;
+    summary.byGate[s.gate] = (summary.byGate[s.gate] || 0) + 1;
+    summary.byStaff[s.staff] = (summary.byStaff[s.staff] || 0) + 1;
+  }
+  res.json({ summary, scans: list.slice(-300).reverse() });
 });
 
 admin.post("/tickets/:code/reset", async (req, res) => {
@@ -522,9 +850,11 @@ const csvCell = v => {
 admin.get("/orders.csv", (req, res) => {
   const mid = typeof req.query.matchId === "string" ? req.query.matchId : null;
   const titles = Object.fromEntries(state.matches.map(m => [m.id, m.title]));
-  const rows = [["Заказ", "Дата", "Матч", "Статус", "Имя", "Телефон", "Email", "Места", "Сумма"]];
+  const rows = [["Заказ", "Дата", "Матч", "Статус", "Оплата", "Транзакция", "Карта", "Имя", "Телефон", "Email", "Места", "Сумма"]];
   for (const o of state.orders.filter(x => !mid || x.matchId === mid)) {
-    rows.push([o.id, o.createdAt, titles[o.matchId] || "", o.status === "cancelled" ? "отменён" : "оплачен (демо)", o.name, o.phone, o.email, labelOrder(o).seatsText, o.total]);
+    const p = o.payment && typeof o.payment === "object" ? o.payment : { provider: "demo" };
+    rows.push([o.id, o.createdAt, titles[o.matchId] || "", ORDER_STATUS_TEXT[o.status] || o.status, p.provider === "tarlan" ? "Tarlan" : p.provider === "test" ? "тест" : "демо",
+      p.transactionId || "", p.maskedPan || "", o.name, o.phone, o.email, labelOrder(o).seatsText, o.total]);
   }
   res.set({ "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="orders.csv"' });
   res.send("\ufeff" + rows.map(r => r.map(csvCell).join(";")).join("\r\n"));
@@ -614,6 +944,13 @@ async function main() {
   }
   if (!state.vipInfo) { state.vipInfo = VI.defaultInfo(); await store.save(state); }
   let migrated = false;
+  if (!Array.isArray(state.validators)) { state.validators = []; migrated = true; }
+  if (!Array.isArray(state.scans)) { state.scans = []; migrated = true; }
+  for (const [k, v] of Object.entries(VIS.DEFAULT_CONTACTS)) if (state.visit[k] === undefined) { state.visit[k] = v; migrated = true; }
+  for (const o of state.orders) {
+    if (!o.payment || typeof o.payment !== "object") { o.payment = { provider: "demo", status: "success" }; migrated = true; }
+    if (!o.accessKey) { o.accessKey = crypto.randomBytes(16).toString("hex"); migrated = true; }
+  }
   for (const m of state.matches) {
     if (m.awayLogo === undefined) m.awayLogo = null;
     if (m.cubeImage === undefined) m.cubeImage = null;
@@ -624,6 +961,12 @@ async function main() {
   if (migrated) await store.save(state);
   for (const m of await store.listMedia()) mediaIds.set(m.id, m.createdAt);
   rebuildIndex();
-  app.listen(PORT, () => console.log(`FC Semey Tickets: http://localhost:${PORT} (хранилище: ${store.mode()})`));
+  let sweeping = false;
+  setInterval(() => {
+    if (sweeping) return;
+    sweeping = true;
+    sweepPending().catch(err => console.error("sweep:", err.message)).finally(() => { sweeping = false; });
+  }, 20e3).unref();
+  app.listen(PORT, () => console.log(`FC Semey Tickets: http://localhost:${PORT} (хранилище: ${store.mode()}, оплата: ${PAY.mode()})`));
 }
 main().catch(err => { console.error(err); process.exit(1); });

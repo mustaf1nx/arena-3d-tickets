@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Инструкция для валидатора · FC Semey Tickets</title>
+<link rel="icon" href="/logo-192.png">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, Arial, sans-serif; color: #1b2340; background: #eef2f8; padding: 20px 14px 48px; line-height: 1.55; }
+  main { max-width: 760px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+  header img { width: 46px; height: 46px; }
+  h1 { font-size: 24px; margin: 0; line-height: 1.2; } header small { color: #5d6782; }
+  section { background: #fff; border-radius: 16px; padding: 18px 20px; margin-bottom: 12px; box-shadow: 0 6px 24px rgba(20,30,70,.06); }
+  h2 { font-size: 17px; margin: 0 0 8px; display: flex; gap: 10px; align-items: center; }
+  h2 .n { width: 28px; height: 28px; border-radius: 50%; background: #0b1638; color: #f0c179; font-size: 14px; display: flex; align-items: center; justify-content: center; flex: none; }
+  ol, ul { margin: 0; padding-left: 22px; } li { margin: 4px 0; }
+  .res { display: grid; gap: 8px; }
+  .r { border-radius: 12px; padding: 10px 14px; border: 2px solid; }
+  .r b { display: block; font-size: 15px; letter-spacing: .02em; }
+  .ok { background: #e8f8ef; border-color: #3cc878; } .warn { background: #fff6e4; border-color: #f0c179; } .bad { background: #ffecec; border-color: #ff5a5a; }
+  .tip { background: #eef6fb; border-left: 4px solid #87cee6; border-radius: 8px; padding: 10px 14px; margin-top: 10px; font-size: 14px; }
+  .fill { border-bottom: 1px dashed #8a93ab; display: inline-block; min-width: 180px; }
+  .print { display: inline-block; margin-top: 4px; font: inherit; font-weight: 700; background: #0b1638; color: #fff; border: 0; border-radius: 999px; padding: 10px 18px; cursor: pointer; }
+  @media print { body { background: #fff; padding: 0; } section { box-shadow: none; border: 1px solid #dde3ee; break-inside: avoid; } .print { display: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header><img src="/logo-192.png" alt=""><div><h1>Инструкция для валидатора</h1><small>Проверка электронных билетов FC Semey на входе</small></div></header>
+
+  <section>
+    <h2><span class="n">1</span>До начала смены</h2>
+    <ol>
+      <li>Получите у администратора свой <b>логин и пароль</b>. Не передавайте их другим: в журнале видно, кто пропустил каждого зрителя.</li>
+      <li>Зарядите телефон (не меньше 70 %), возьмите пауэрбанк. Проверьте мобильный интернет или Wi-Fi арены.</li>
+      <li>Откройте в браузере <b id="scanUrl">/scan</b>, введите логин и пароль, нажмите «Войти».</li>
+      <li>Проверьте, что выбран <b>сегодняшний матч</b>, и впишите свой вход, например «Главный вход» или «Вход A».</li>
+      <li>Нажмите «Включить камеру» и разрешите доступ к камере. Звук и вибрацию оставьте включёнными.</li>
+      <li>Двери открываются за час до матча: будьте на месте и проверьте сканер на тестовом билете от администратора.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2><span class="n">2</span>Как проверять</h2>
+    <ol>
+      <li>Попросите зрителя открыть билет: PDF, страницу билета или распечатку.</li>
+      <li>Наведите камеру на QR-код с расстояния 15–25 см. Сканер сработает сам, нажимать ничего не нужно.</li>
+      <li>Смотрите на цвет результата и слушайте сигнал.</li>
+    </ol>
+    <div class="res" style="margin-top:10px">
+      <div class="r ok"><b>ЗЕЛЁНЫЙ — ПРОХОД РАЗРЕШЁН</b>Короткий высокий сигнал. Пропустите зрителя и подскажите сектор, он написан на экране.</div>
+      <div class="r warn"><b>ЖЁЛТЫЙ — БИЛЕТ УЖЕ ИСПОЛЬЗОВАН</b>Не пускайте. На экране время и вход, где билет уже прошёл. Скорее всего, это копия: позовите старшего.</div>
+      <div class="r bad"><b>КРАСНЫЙ — НЕДЕЙСТВИТЕЛЬНЫЙ, ДРУГОЙ МАТЧ или ЗАКАЗ ОТМЕНЁН</b>Низкий двойной сигнал. Не пускайте. Вежливо объясните причину и направьте в кассу или к старшему.</div>
+    </div>
+    <div class="tip">Каждый билет проходит <b>один раз</b>. У VIP-ложи билет у каждого гостя свой, проверяйте всех.</div>
+  </section>
+
+  <section>
+    <h2><span class="n">3</span>Если QR не читается</h2>
+    <ul>
+      <li>Попросите прибавить яркость экрана, убрать трещины и блики, развернуть телефон.</li>
+      <li>Введите код вручную: 16 символов под QR-кодом (например <b>K7PM-QX3A-B9CD-E2FG</b>), дефисы можно не вводить. Нажмите «Проверить».</li>
+      <li>Если при входе спорная ситуация, на экране видно имя покупателя: можно сверить его с документом.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2><span class="n">4</span>Если пропал интернет</h2>
+    <ul>
+      <li>Сканеру нужен интернет: без него билет не проверить, и пускать «на глаз» нельзя.</li>
+      <li>Переключитесь на мобильный интернет или Wi-Fi и проверьте снова. Если не помогает — сразу сообщите старшему.</li>
+      <li>При ошибке сканер покажет «ОШИБКА, ПОВТОРИТЕ»: повторите проверку того же билета.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2><span class="n">5</span>После смены</h2>
+    <ul>
+      <li>Нажмите «Выйти» в сканере. Сессия всё равно закончится сама через 14 часов.</li>
+      <li>Если потеряли телефон или кто-то узнал пароль — сообщите администратору: он отключит ваш логин и выдаст новый пароль.</li>
+    </ul>
+    <p style="margin:12px 0 0">Старший на входе: <span class="fill"></span> &nbsp; Телефон: <span class="fill"></span></p>
+  </section>
+
+  <button class="print" type="button" onclick="window.print()">Распечатать инструкцию</button>
+</main>
+<script>document.getElementById("scanUrl").textContent = location.origin + "/scan";</script>
+</body>
+</html>

@@ -35,7 +35,20 @@ test.before(async () => {
 test.after(() => { proc.kill(); fs.rmSync(DATA, { force: true }); fs.rmSync(MEDIA, { recursive: true, force: true }); });
 
 let matchId, freeSeat;
-const order = (seats, extra = {}) => call("POST", `/api/matches/${matchId}/orders`, { seats, name: "Иван Петров", phone: "+7 777 123 45 67", ...extra }, { cookie: false });
+const BUYER = { name: "Иван Петров", phone: "+7 777 123 45 67", email: "buyer@example.com", consent: true };
+const order = (seats, extra = {}) => call("POST", `/api/matches/${matchId}/orders`, { seats, ...BUYER, ...extra }, { cookie: false });
+// ссылки из ответа: /pay/test/ID/TOKEN и /order/ID/KEY
+const payPath = r => new URL(r.json.payUrl).pathname.replace("/pay/test/", "/api/pay/test/");
+const orderPath = r => new URL(r.json.orderUrl).pathname.replace("/order/", "/api/orders/");
+// покупка целиком: заказ → тестовая оплата → заказ с билетами
+async function buy(seats, extra = {}, vip) {
+  const r = vip ? await call("POST", `/api/matches/${matchId}/orders`, { seats, vip, ...BUYER, ...extra }, { cookie: false }) : await order(seats, extra);
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  const paid = await call("POST", payPath(r), { result: "success" }, { cookie: false });
+  assert.equal(paid.json.status, "paid");
+  const view = await call("GET", orderPath(r), null, { cookie: false });
+  return { orderId: r.json.orderId, total: r.json.total, created: r, view: view.json, tickets: view.json.tickets };
+}
 
 test("публичный список и состояние матча", async () => {
   const list = await call("GET", "/api/matches", null, { cookie: false });
@@ -229,7 +242,7 @@ test("картинка куба и логотип соперника у матч
   assert.equal((await call("PUT", `/api/admin/matches/${matchId}`, { cubeImage: null })).status, 200);
 });
 
-const orderVip = (vip, seats = []) => call("POST", `/api/matches/${matchId}/orders`, { seats, vip, name: "Иван Петров", phone: "+7 777 123 45 67" }, { cookie: false });
+const orderVip = (vip, seats = []) => call("POST", `/api/matches/${matchId}/orders`, { seats, vip, ...BUYER }, { cookie: false });
 const vipState = async () => (await call("GET", `/api/matches/${matchId}/state`, null, { cookie: false })).json.vip;
 
 test("VIP: по умолчанию ложи 2–4 открыты (9, 15, 15 мест), VIP 1 не продаётся", async () => {
@@ -348,27 +361,35 @@ let staffCookie = "", ticketOrder = null;
 const chk = (code, extra = {}) => call("POST", "/api/staff/checkin", { code, matchId, gate: "Вход 1", ...extra }, { cookie: false, headers: { Cookie: staffCookie } });
 const flipLast = code => code.slice(0, 15) + (code[15] === "A" ? "B" : "A");
 
-test("билеты: на каждое место свой билет, страница и QR открываются без входа", async () => {
-  const r = await order(await freshSeats(2));
-  assert.equal(r.status, 201);
-  assert.equal(r.json.tickets.length, 2);
-  ticketOrder = { orderId: r.json.orderId, tickets: r.json.tickets };
-  const [a] = r.json.tickets;
+test("билеты: на каждое место свой билет, страница, QR и PDF открываются без входа", async () => {
+  const r = await buy(await freshSeats(2));
+  assert.equal(r.tickets.length, 2);
+  ticketOrder = { orderId: r.orderId, tickets: r.tickets };
+  const [a] = r.tickets;
   assert.match(a.code, /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{16}$/);
-  assert.ok(a.url.endsWith(`/t/${a.code}`));
+  assert.equal(a.url, `/t/${a.code}`);
   assert.match(a.label, /^Сектор .+ · ряд \d+ · место \d+$/);
   const info = await call("GET", `/api/tickets/${a.code}`, null, { cookie: false });
   assert.equal(info.status, 200);
   assert.equal(info.json.status, "valid");
   assert.equal(info.json.match.id, matchId);
   assert.equal(info.json.holder, "Иван Петров");
+  assert.equal(info.json.place.kind, "seat");
+  assert.ok(info.json.entrances.length >= 1);
+  assert.ok(info.json.qr.n >= 21 && info.json.qr.bits.length === info.json.qr.n ** 2);
   assert.equal(info.json.phone, undefined, "телефон покупателя не отдаётся");
+  assert.equal(info.json.email, undefined, "почта покупателя не отдаётся");
   const qr = await call("GET", `/api/tickets/${a.code}/qr.png`, null, { cookie: false });
   assert.equal(qr.status, 200);
   assert.match(qr.headers.get("content-type"), /image\/png/);
   const page = await call("GET", `/t/${a.code}`, null, { cookie: false });
   assert.equal(page.status, 200);
-  assert.match(page.text, /Печать билета/);
+  assert.match(page.text, /Скачать PDF/);
+  assert.equal((await call("GET", `/T/${a.code}`, null, { cookie: false })).status, 200, "ссылка из QR заглавными тоже открывается");
+  const pdf = await fetch(`${BASE}/api/tickets/${a.code}/ticket.pdf`);
+  assert.equal(pdf.status, 200);
+  assert.equal(pdf.headers.get("content-type"), "application/pdf");
+  assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
 });
 
 test("билеты: подделанный и чужой код не находится", async () => {
@@ -409,10 +430,9 @@ test("сканер: первый вход проходит, повтор отк�
 });
 
 test("сканер: отменённый заказ не пропускает по своим билетам", async () => {
-  const o = await order(await freshSeats(1));
-  assert.equal(o.status, 201);
-  const code = o.json.tickets[0].code;
-  assert.equal((await call("POST", `/api/admin/orders/${o.json.orderId}/cancel`, {})).status, 200);
+  const o = await buy(await freshSeats(1));
+  const code = o.tickets[0].code;
+  assert.equal((await call("POST", `/api/admin/orders/${o.orderId}/cancel`, {})).status, 200);
   assert.equal((await chk(code)).json.result, "cancelled");
   assert.equal((await call("GET", `/api/tickets/${code}`, null, { cookie: false })).json.status, "cancelled");
 });
@@ -430,13 +450,18 @@ test("админ: сброс входа возвращает билет в де�
   assert.equal(mine.ticketsUsed, 2);
 });
 
-test("письмо с билетами: без SMTP статус «skipped», ссылки всё равно выданы", async () => {
-  const o = await order(await freshSeats(1), { email: "buyer@example.com" });
-  assert.equal(o.status, 201);
-  assert.equal(o.json.emailTo, "buyer@example.com");
-  await new Promise(r => setTimeout(r, 200));
-  const mine = (await call("GET", `/api/admin/orders?matchId=${matchId}`)).json.orders.find(x => x.id === o.json.orderId);
+test("письмо и SMS: без SMTP и SMS-провайдера статус «skipped», билеты всё равно на странице заказа", async () => {
+  const o = await buy(await freshSeats(1), { email: "buyer2@example.com" });
+  await new Promise(r => setTimeout(r, 300));
+  const mine = (await call("GET", `/api/admin/orders?matchId=${matchId}`)).json.orders.find(x => x.id === o.orderId);
   assert.equal(mine.delivery.email, "skipped");
+  assert.equal(mine.delivery.sms, "skipped");
+  assert.equal(mine.accessKey, undefined, "ключ заказа не уходит даже в админку");
+  assert.equal(mine.payment.token, undefined);
+  const again = await call("POST", `/api/admin/orders/${o.orderId}/resend`, {});
+  assert.equal(again.status, 200);
+  assert.equal(again.json.delivery.email, "skipped");
+  assert.equal(o.view.tickets.length, 1);
 });
 
 test("вход: второй матч, билет на чужой матч не проходит", async () => {
@@ -528,4 +553,162 @@ test("активности: свои у каждого матча, правят�
   const theirs = (await call("GET", `/api/matches/${other}/activities`, null, { cookie: false })).json.activities;
   assert.equal(theirs.length, 28, "у копии матча свой список");
   assert.equal((await call("DELETE", `/api/admin/matches/${other}`)).status, 200);
+});
+
+// ---------- оплата (тестовый режим повторяет Tarlan Payments) ----------
+test("оплата: режим в публичном API, без почты и согласия заказ не принимается", async () => {
+  const list = await call("GET", "/api/matches", null, { cookie: false });
+  assert.equal(list.json.paymentMode, "test");
+  const [s] = await freshSeats(1);
+  assert.equal((await order([s], { consent: false })).json.error, "consent_required");
+  assert.equal((await order([s], { consent: "да" })).json.error, "consent_required");
+  assert.equal((await order([s], { email: "" })).json.error, "bad_email");
+  assert.equal((await order([s], { email: "не почта" })).json.error, "bad_email");
+});
+
+test("оплата: заказ ждёт оплату и держит места, билетов до оплаты нет", async () => {
+  const [s] = await freshSeats(1);
+  const r = await order([s]);
+  assert.equal(r.status, 201);
+  assert.equal(r.json.status, "pending");
+  assert.match(r.json.payUrl, /\/pay\/test\/FC-[0-9A-F]{8}\/[0-9a-f]{24}$/);
+  assert.match(r.json.orderUrl, /\/order\/FC-[0-9A-F]{8}\/[0-9a-f]{32}$/);
+  assert.ok(new Date(r.json.expiresAt) > new Date());
+  const st = (await call("GET", `/api/matches/${matchId}/state`, null, { cookie: false })).json;
+  assert.ok(st.sold.includes(s), "место на брони не продаётся другим");
+  assert.equal((await order([s])).json.error, "seat_taken");
+  const view = await call("GET", orderPath(r), null, { cookie: false });
+  assert.equal(view.json.status, "pending");
+  assert.equal(view.json.tickets.length, 0);
+  assert.equal(view.json.pdfUrl, null);
+  assert.ok(view.json.payUrl);
+  assert.match(view.json.email, /•••@example\.com$/, "почта на странице заказа замаскирована");
+  const wrongKey = orderPath(r).replace(/[0-9a-f]{32}$/, "0".repeat(32));
+  assert.equal((await call("GET", wrongKey, null, { cookie: false })).status, 404);
+  const page = await call("GET", new URL(r.json.payUrl).pathname, null, { cookie: false });
+  assert.equal(page.status, 200);
+  assert.match(page.text, /Тестовый режим оплаты/);
+});
+
+test("оплата: отказ освобождает места, повторно оплатить нельзя", async () => {
+  const [s] = await freshSeats(1);
+  const r = await order([s]);
+  const fail = await call("POST", payPath(r), { result: "failed" }, { cookie: false });
+  assert.equal(fail.json.status, "failed");
+  assert.equal(fail.json.returnUrl, r.json.orderUrl);
+  const st = (await call("GET", `/api/matches/${matchId}/state`, null, { cookie: false })).json;
+  assert.ok(!st.sold.includes(s), "после отказа место снова в продаже");
+  assert.equal((await call("POST", payPath(r), { result: "success" }, { cookie: false })).status, 409);
+  assert.equal((await call("GET", orderPath(r), null, { cookie: false })).json.status, "failed");
+  assert.equal((await order([s])).status, 201);
+});
+
+test("оплата: успех выпускает билеты один раз, PDF заказа только по ключу", async () => {
+  const b = await buy(await freshSeats(3));
+  assert.equal(b.view.status, "paid");
+  assert.equal(b.tickets.length, 3);
+  assert.ok(b.view.maskedPan);
+  assert.equal((await call("POST", payPath(b.created), { result: "success" }, { cookie: false })).status, 409, "второй раз билеты не выпускаются");
+  assert.equal((await call("GET", orderPath(b.created), null, { cookie: false })).json.tickets.length, 3);
+  const pdf = await fetch(BASE + b.view.pdfUrl);
+  assert.equal(pdf.status, 200);
+  const buf = Buffer.from(await pdf.arrayBuffer());
+  assert.equal(buf.subarray(0, 5).toString(), "%PDF-");
+  assert.equal((buf.toString("latin1").match(/\/Type \/Page\b/g) || []).length, 3, "по странице на билет");
+  assert.equal((await fetch(BASE + b.view.pdfUrl.replace(/[0-9a-f]{32}/, "f".repeat(32)))).status, 404);
+  const list = (await call("GET", `/api/admin/orders?matchId=${matchId}`)).json.orders.find(x => x.id === b.orderId);
+  assert.equal(list.status, "paid");
+  assert.equal(list.payment.provider, "test");
+  assert.ok(list.payment.transactionId);
+  const csv = await call("GET", `/api/admin/orders.csv?matchId=${matchId}`);
+  assert.match(csv.text, new RegExp(`${b.orderId};[^\\n]*;оплачен;тест;\\d+;4405`));
+});
+
+test("оплата: callback с неверной подписью отклоняется и не меняет заказ", async () => {
+  const r = await order(await freshSeats(1));
+  const body = { project_reference_id: r.json.orderId, status_code: "success", amount: r.json.total, transaction_id: 1 };
+  assert.equal((await call("POST", "/api/payments/tarlan/callback", body, { cookie: false, headers: { Authorization: "Bearer " + "0".repeat(64) } })).status, 401);
+  assert.equal((await call("POST", "/api/payments/tarlan/callback", body, { cookie: false })).status, 401);
+  assert.equal((await call("GET", orderPath(r), null, { cookie: false })).json.status, "pending");
+  assert.equal((await call("GET", "/api/pay/test/FC-00000000/" + "0".repeat(24), null, { cookie: false })).status, 404);
+});
+
+test("подпись Tarlan: тело без additional_data и пустых строк, ключи по алфавиту, base64 + секрет, SHA-256", () => {
+  const crypto = require("node:crypto");
+  const { signature } = require("../lib/payments");
+  const body = { project_id: 1, merchant_id: 1, project_client_id: "9999", description: "", additional_data: { key: "x" } };
+  const want = crypto.createHash("sha256").update(Buffer.from('{"merchant_id":1,"project_client_id":"9999","project_id":1}').toString("base64") + "12345").digest("hex");
+  assert.equal(signature(body, "12345"), want);
+  assert.notEqual(signature({ ...body, project_id: 2 }, "12345"), want);
+});
+
+test("QR билета: с пустым центром под логотип читается сканером", () => {
+  const jsQR = require("jsqr");
+  const { qrText, qrMatrix } = require("../lib/qr-art");
+  for (const base of ["https://arena-3d-tickets-production.up.railway.app", "https://tickets.fcsemey.kz"]) {
+    const text = qrText(base, "K7PMQX3AB9CDE2FG"), m = qrMatrix(text), px = 5, q = 4, W = (m.n + 2 * q) * px;
+    const data = new Uint8ClampedArray(W * W * 4).fill(255);
+    for (let r = 0; r < m.n; r++) for (let c = 0; c < m.n; c++) if (m.bits[r * m.n + c] === "1")
+      for (let y = 0; y < px; y++) for (let x = 0; x < px; x++) { const i = (((r + q) * px + y) * W + (c + q) * px + x) * 4; data[i] = data[i + 1] = data[i + 2] = 10; }
+    const res = jsQR(data, W, W);
+    assert.ok(res, base);
+    assert.equal(res.data, text);
+    assert.match(res.data, /\/T\/K7PMQX3AB9CDE2FG$/);
+  }
+});
+
+// ---------- валидаторы ----------
+let validator, vPassword, vCookie = "";
+test("валидаторы: админ создаёт логин, пароль выдаётся один раз, логины не повторяются", async () => {
+  assert.equal((await call("GET", "/api/admin/validators", null, { cookie: false })).status, 401);
+  assert.equal((await call("POST", "/api/admin/validators", { name: "А", login: "x" })).status, 400);
+  const r = await call("POST", "/api/admin/validators", { name: "Айгерим Сапарова", login: "Aigerim" });
+  assert.equal(r.status, 201);
+  validator = r.json.validator; vPassword = r.json.password;
+  assert.equal(validator.login, "aigerim");
+  assert.match(vPassword, /^[a-z2-9]{10}$/);
+  assert.equal((await call("POST", "/api/admin/validators", { name: "Другая", login: "aigerim" })).status, 400);
+  const list = (await call("GET", "/api/admin/validators")).json.validators;
+  assert.equal(list.length, 1);
+  assert.equal(list[0].hash, undefined, "хеш пароля не отдаётся");
+  assert.equal(list[0].salt, undefined);
+});
+
+test("валидаторы: вход по логину, проверка записывается на валидатора, журнал по матчу", async () => {
+  assert.equal((await call("POST", "/api/staff/login", { login: "aigerim", password: "wrong-pass" }, { cookie: false })).status, 401);
+  const ok = await call("POST", "/api/staff/login", { login: "AIGERIM", password: vPassword }, { cookie: false });
+  assert.equal(ok.status, 200);
+  vCookie = ok.headers.get("set-cookie").split(";")[0];
+  const me = await call("GET", "/api/staff/me", null, { cookie: false, headers: { Cookie: vCookie } });
+  assert.equal(me.json.staff.name, "Айгерим Сапарова");
+  const b = await buy(await freshSeats(1));
+  const code = b.tickets[0].code;
+  const pass = await call("POST", "/api/staff/checkin", { code, matchId, gate: "Главный вход" }, { cookie: false, headers: { Cookie: vCookie } });
+  assert.equal(pass.json.result, "ok");
+  assert.equal(pass.json.ticket.usedStaff, "Айгерим Сапарова");
+  const again = await call("POST", "/api/staff/checkin", { code: `HTTPS://EXAMPLE.KZ/T/${code}`.replace(/.*\/T\//, ""), matchId, gate: "Главный вход" }, { cookie: false, headers: { Cookie: vCookie } });
+  assert.equal(again.json.result, "used");
+  const log = (await call("GET", `/api/admin/scans?matchId=${matchId}`)).json;
+  assert.ok(log.summary.ok >= 1);
+  assert.ok(log.summary.byStaff["Айгерим Сапарова"] >= 1);
+  assert.ok(log.summary.byGate["Главный вход"] >= 1);
+  assert.equal(log.scans[0].result, "used");
+  assert.equal(log.scans[0].staff, "Айгерим Сапарова");
+});
+
+test("валидаторы: отключённый сразу теряет доступ, новый пароль заменяет старый", async () => {
+  assert.equal((await call("PATCH", `/api/admin/validators/${validator.id}`, { active: false })).status, 200);
+  assert.equal((await call("GET", "/api/staff/me", null, { cookie: false, headers: { Cookie: vCookie } })).status, 401);
+  assert.equal((await call("POST", "/api/staff/login", { login: "aigerim", password: vPassword }, { cookie: false })).status, 401);
+  await call("PATCH", `/api/admin/validators/${validator.id}`, { active: true });
+  assert.equal((await call("GET", "/api/staff/me", null, { cookie: false, headers: { Cookie: vCookie } })).status, 200);
+  const np = await call("POST", `/api/admin/validators/${validator.id}/password`, {});
+  assert.equal(np.status, 200);
+  assert.equal((await call("POST", "/api/staff/login", { login: "aigerim", password: vPassword }, { cookie: false })).status, 401);
+  assert.equal((await call("POST", "/api/staff/login", { login: "aigerim", password: np.json.password }, { cookie: false })).status, 200);
+  assert.equal((await call("DELETE", `/api/admin/validators/${validator.id}`)).status, 200);
+  assert.equal((await call("GET", "/api/staff/me", null, { cookie: false, headers: { Cookie: vCookie } })).status, 401);
+  const guide = await call("GET", "/scan-guide", null, { cookie: false });
+  assert.equal(guide.status, 200);
+  assert.match(guide.text, /Инструкция для валидатора/);
 });

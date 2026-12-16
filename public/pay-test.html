@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Оплата заказа · тестовый режим</title>
+<link rel="icon" href="/logo-192.png">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; font-family: "Segoe UI", system-ui, Arial, sans-serif; color: #1b2340; background: #eef2f8; display: flex; flex-direction: column; align-items: center; padding: 28px 16px; }
+  .test { width: 100%; max-width: 440px; background: #fff4d6; border: 1px solid #f0c179; color: #6b4a12; border-radius: 12px; padding: 10px 14px; font-size: 13px; line-height: 1.45; margin-bottom: 14px; }
+  .card { width: 100%; max-width: 440px; background: #fff; border-radius: 18px; box-shadow: 0 12px 40px rgba(20,30,70,.12); padding: 24px; }
+  .gw { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; font-weight: 700; color: #2a3a8c; letter-spacing: .02em; }
+  .gw small { font-weight: 600; color: #8a93ab; font-size: 12px; }
+  .amount { font-size: 32px; font-weight: 800; margin: 4px 0 2px; }
+  .desc { color: #5d6782; font-size: 14px; margin-bottom: 18px; }
+  label { display: block; font-size: 12px; font-weight: 600; color: #5d6782; margin: 12px 0 6px; }
+  input { width: 100%; font: inherit; font-size: 16px; padding: 12px 14px; border: 1px solid #d6dcea; border-radius: 12px; background: #f9fbff; color: #1b2340; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  button { font: inherit; font-weight: 700; border: 0; border-radius: 12px; padding: 14px; cursor: pointer; width: 100%; margin-top: 18px; font-size: 16px; }
+  .pay { background: #2a3a8c; color: #fff; }
+  .pay:disabled { opacity: .6; cursor: default; }
+  .alt { background: transparent; color: #8a93ab; margin-top: 8px; font-weight: 600; font-size: 14px; }
+  .timer { text-align: center; font-size: 12px; color: #8a93ab; margin-top: 12px; }
+  .done { text-align: center; padding: 8px 0; }
+  .mark { width: 72px; height: 72px; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 14px; font-size: 38px; color: #fff; }
+  .mark.ok { background: #2fb36b; } .mark.bad { background: #d8403f; }
+  .done h1 { font-size: 22px; margin: 0 0 6px; } .done p { color: #5d6782; margin: 0 0 6px; }
+  .back { display: block; text-decoration: none; text-align: center; background: #f0c179; color: #141005; border-radius: 12px; padding: 14px; font-weight: 800; margin-top: 18px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="test"><b>Тестовый режим оплаты.</b> Деньги не списываются, данные карты никуда не отправляются. Когда подключим Tarlan Payments, здесь будет их защищённая страница оплаты.</div>
+<main class="card" id="card">
+  <div class="gw"><span>Tarlan Payments</span><small>тест</small></div>
+  <div id="form">
+    <div class="desc" id="desc">Загружаем заказ…</div>
+    <div class="amount" id="amount"></div>
+    <label for="pan">Номер карты</label><input id="pan" inputmode="numeric" value="4405 6450 0000 6150" autocomplete="off">
+    <div class="two">
+      <div><label for="exp">Срок</label><input id="exp" value="12/29" autocomplete="off"></div>
+      <div><label for="cvc">CVC</label><input id="cvc" value="123" inputmode="numeric" autocomplete="off"></div>
+    </div>
+    <button class="pay" id="pay" disabled>Оплатить</button>
+    <button class="alt" id="fail">Отменить оплату</button>
+    <div class="timer" id="timer"></div>
+  </div>
+  <div class="done hidden" id="done"></div>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const [, , , id, token] = location.pathname.split("/");
+  const api = `/api/pay/test/${encodeURIComponent(id)}/${encodeURIComponent(token)}`;
+  const fmt = n => n.toLocaleString("ru-RU") + " ₸";
+  let info = null, tick = 0;
+
+  function finish(ok, returnUrl, text) {
+    clearInterval(tick);
+    $("form").classList.add("hidden");
+    const box = $("done");
+    box.classList.remove("hidden");
+    box.innerHTML = `<div class="mark ${ok ? "ok" : "bad"}">${ok ? "✓" : "✕"}</div><h1></h1><p></p><a class="back" id="back">Вернуться на сайт</a>`;
+    box.querySelector("h1").textContent = ok ? "Оплата прошла" : "Оплата не прошла";
+    box.querySelector("p").textContent = text;
+    $("back").href = returnUrl;
+  }
+  async function send(result) {
+    $("pay").disabled = true; $("fail").disabled = true;
+    $("pay").textContent = "Обрабатываем…";
+    try {
+      const r = await fetch(api, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ result }) });
+      const j = await r.json();
+      if (j.status === "paid") finish(true, j.returnUrl, `${fmt(info.amount)} · заказ ${info.orderId}. Билеты ждут вас на сайте.`);
+      else finish(false, j.returnUrl || "/", j.status === "expired" ? "Время на оплату истекло, места снова в продаже." : "Деньги не списаны. Можно выбрать места заново.");
+    } catch (_) {
+      $("pay").disabled = false; $("fail").disabled = false; $("pay").textContent = `Оплатить ${fmt(info.amount)}`;
+      alert("Нет связи, попробуйте ещё раз");
+    }
+  }
+  fetch(api).then(r => (r.ok ? r.json() : null)).then(j => {
+    if (!j) { $("desc").textContent = "Платёж не найден или уже недоступен."; return; }
+    info = j;
+    if (j.status !== "pending") return finish(j.status === "paid", j.returnUrl, j.status === "paid" ? "Этот заказ уже оплачен." : "Этот платёж больше не активен.");
+    $("desc").textContent = `${j.description} · заказ ${j.orderId}`;
+    $("amount").textContent = fmt(j.amount);
+    $("pay").textContent = `Оплатить ${fmt(j.amount)}`;
+    $("pay").disabled = false;
+    const end = new Date(j.expiresAt).getTime();
+    const upd = () => {
+      const s = Math.max(0, Math.round((end - Date.now()) / 1000));
+      $("timer").textContent = `Места забронированы ещё ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    };
+    upd(); tick = setInterval(upd, 1000);
+  });
+  $("pay").addEventListener("click", () => send("success"));
+  $("fail").addEventListener("click", () => send("failed"));
+})();
+</script>
+</body>
+</html>

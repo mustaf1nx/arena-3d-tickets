@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Заказ · FC Semey Tickets</title>
+<link rel="icon" href="/logo-192.png">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; font-family: "Segoe UI", system-ui, Arial, sans-serif; color: #fff; background: radial-gradient(ellipse at 50% -10%, #173f7c 0%, #0b1638 45%, #060c1d 100%); display: flex; flex-direction: column; align-items: center; padding: 22px 16px 48px; }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; font-weight: 800; letter-spacing: .08em; }
+  header img { width: 40px; height: 40px; }
+  main { width: 100%; max-width: 520px; }
+  .panel { background: rgba(14,22,56,.88); border: 1px solid rgba(135,206,230,.22); border-radius: 20px; padding: 22px; box-shadow: 0 20px 60px rgba(0,0,0,.4); margin-bottom: 14px; }
+  .state { text-align: center; }
+  .mark { width: 74px; height: 74px; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 4px auto 14px; font-size: 38px; font-weight: 800; }
+  .mark.ok { background: #2fb36b; } .mark.bad { background: #d8403f; } .mark.wait { border: 4px solid rgba(135,206,230,.25); border-top-color: #87cee6; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  h1 { font-size: 23px; margin: 0 0 8px; line-height: 1.25; }
+  .muted { color: rgba(255,255,255,.72); font-size: 14px; line-height: 1.5; margin: 0; }
+  .btn { display: block; width: 100%; text-align: center; text-decoration: none; font: inherit; font-weight: 800; font-size: 16px; border-radius: 14px; padding: 14px; margin-top: 14px; border: 0; cursor: pointer; }
+  .gold { background: #f0c179; color: #141005; box-shadow: 0 8px 24px rgba(240,193,121,.25); }
+  .line { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.3); }
+  .match { font-weight: 800; font-size: 17px; margin-bottom: 2px; }
+  .when { color: #f0c179; font-weight: 700; font-size: 14px; margin-bottom: 12px; }
+  .item { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid rgba(255,255,255,.08); font-size: 14px; }
+  .total { display: flex; justify-content: space-between; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.18); font-weight: 800; }
+  .tk { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 14px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.08); margin-top: 10px; color: #fff; text-decoration: none; }
+  .tk .num { width: 34px; height: 34px; border-radius: 50%; background: #87cee6; color: #0b1638; font-weight: 800; display: flex; align-items: center; justify-content: center; flex: none; }
+  .tk .t { flex: 1; min-width: 0; } .tk b { display: block; font-size: 14px; } .tk span { font: 12px ui-monospace, Consolas, monospace; opacity: .7; }
+  .tk .go { color: #87cee6; font-weight: 700; font-size: 13px; flex: none; }
+  .tk.used .go { color: #ffb8b8; }
+  .note { font-size: 13px; color: rgba(255,255,255,.75); line-height: 1.5; margin-top: 12px; }
+  .note b { color: #fff; }
+  .timer { color: #87cee6; font-weight: 700; }
+  .h2 { font-weight: 800; font-size: 15px; margin: 0 0 4px; }
+  footer { font-size: 12px; color: rgba(255,255,255,.55); text-align: center; margin-top: 8px; line-height: 1.6; }
+  footer a { color: #87cee6; }
+</style>
+</head>
+<body>
+<header><img src="/logo-192.png" alt=""><span>FC SEMEY TICKETS</span></header>
+<main>
+  <section class="panel state" id="state"><div class="mark wait"></div><p class="muted">Загружаем заказ…</p></section>
+  <section class="panel hidden" id="tickets" style="display:none"></section>
+  <section class="panel" id="summary" style="display:none"></section>
+  <footer id="foot"></footer>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const [, , id, key] = location.pathname.split("/");
+  const api = `/api/orders/${encodeURIComponent(id || "")}/${encodeURIComponent(key || "")}`;
+  const fmt = n => Number(n).toLocaleString("ru-RU") + " ₸";
+  const when = iso => new Date(iso).toLocaleString("ru-RU", { timeZone: "Asia/Almaty", weekday: "short", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+  const pretty = c => c.replace(/(.{4})(?=.)/g, "$1-");
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  let timer = 0, poll = 0, lastStatus = "";
+
+  function stateBox(kind, title, text, buttons = []) {
+    const box = $("state");
+    box.replaceChildren(el("div", "mark " + kind, kind === "ok" ? "✓" : kind === "bad" ? "✕" : ""), el("h1", null, title));
+    if (text) { const p = el("p", "muted"); if (text instanceof Node) p.append(text); else p.textContent = text; box.append(p); }
+    for (const b of buttons) box.append(b);
+  }
+  function link(text, href, cls) { const a = el("a", "btn " + cls, text); a.href = href; return a; }
+
+  function render(o) {
+    clearInterval(timer);
+    const again = o.match ? `/?match=${encodeURIComponent(o.match.id)}` : "/";
+    document.title = `Заказ ${o.id} · FC Semey Tickets`;
+    if (o.status === "paid") {
+      stateBox("ok", "Оплата прошла! Билеты готовы", `Заказ ${o.id}${o.maskedPan ? ` · карта ${o.maskedPan.replace(/X/g, "•")}` : ""}`,
+        [link(o.tickets.length > 1 ? `Скачать все билеты (PDF, ${o.tickets.length} шт.)` : "Скачать билет (PDF)", o.pdfUrl, "gold")]);
+      const t = $("tickets");
+      t.style.display = "";
+      t.replaceChildren(el("div", "h2", "Билеты"), el("p", "muted", "Откройте билет на телефоне и покажите QR-код на входе. Каждый билет проходит один раз."));
+      o.tickets.forEach((tk, k) => {
+        const a = el("a", "tk" + (tk.status === "used" ? " used" : ""));
+        a.href = tk.url;
+        const txt = el("div", "t"); txt.append(el("b", null, tk.label), el("span", null, pretty(tk.code)));
+        a.append(el("div", "num", String(k + 1)), txt, el("div", "go", tk.status === "used" ? "вход был" : tk.status === "valid" ? "Открыть" : "недействителен"));
+        t.append(a);
+      });
+      const d = o.delivery || {}, note = el("div", "note");
+      const sent = [];
+      if (d.email === "sent") sent.push(`на почту <b>${o.email}</b>`);
+      if (d.sms === "sent" || d.sms === "logged") sent.push(`SMS на <b>${o.phone}</b>`);
+      note.innerHTML = (sent.length ? `Мы отправили билеты ${sent.join(" и ")}. ` : "") + "Сохраните эту страницу: по ссылке билеты можно скачать в любой момент.";
+      t.append(note);
+    } else if (o.status === "pending") {
+      const txt = document.createElement("span");
+      txt.append("Если вы уже оплатили, подождите несколько секунд: страница обновится сама. ");
+      const tm = el("span", "timer"); txt.append(tm);
+      stateBox("wait", "Ждём подтверждение оплаты", txt, o.payUrl ? [link("Перейти к оплате", o.payUrl, "gold"), link("Выбрать другие места", again, "line")] : []);
+      const end = new Date(o.expiresAt).getTime();
+      const upd = () => { const s = Math.max(0, Math.round((end - Date.now()) / 1000)); tm.textContent = `Места забронированы ещё ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}.`; };
+      upd(); timer = setInterval(upd, 1000);
+    } else if (o.status === "failed") {
+      stateBox("bad", "Оплата не прошла", "Деньги не списаны, места снова в продаже. Можно выбрать места и попробовать ещё раз.", [link("Выбрать места заново", again, "gold")]);
+    } else if (o.status === "expired") {
+      stateBox("bad", "Время на оплату истекло", "Бронь снята, места снова в продаже. Если деньги списались, напишите в поддержку: вернём или выдадим билеты.", [link("Выбрать места заново", again, "gold")]);
+    } else if (o.status === "refund_needed") {
+      stateBox("bad", "Оплата получена, но места заняты", "Пока шла оплата, места купил другой зритель. Мы вернём деньги; свяжитесь с поддержкой, если хотите выбрать другие места.");
+    } else {
+      stateBox("bad", "Заказ отменён", "Билеты по этому заказу недействительны. Вопросы: в поддержку клуба.");
+    }
+    const s = $("summary");
+    s.style.display = "";
+    s.replaceChildren();
+    if (o.match) s.append(el("div", "match", o.match.title), el("div", "when", `${when(o.match.startsAt)} · ${o.match.venue || ""}`));
+    for (const it of o.items) { const r = el("div", "item"); r.append(el("span", null, it.label), el("span", null, fmt(it.price))); s.append(r); }
+    const tot = el("div", "total"); tot.append(el("span", null, "Итого"), el("span", null, fmt(o.total))); s.append(tot);
+    const f = $("foot");
+    f.replaceChildren();
+    const sup = [o.support.phone, o.support.email].filter(Boolean).join(" · ");
+    if (sup) f.append(`Поддержка: ${sup}`, document.createElement("br"));
+    const home = el("a", null, "На главную"); home.href = again; f.append(home);
+    if (o.paymentMode === "test") f.append(document.createElement("br"), "Тестовый режим оплаты: деньги не списывались.");
+  }
+
+  async function load() {
+    try {
+      const r = await fetch(api, { cache: "no-store" });
+      if (r.status === 404) { stateBox("bad", "Заказ не найден", "Проверьте ссылку из письма или SMS."); return; }
+      const o = await r.json();
+      if (o.status !== lastStatus || o.status === "paid") render(o);
+      lastStatus = o.status;
+      clearTimeout(poll);
+      if (o.status === "pending") poll = setTimeout(load, 3000);
+      else if (o.status === "paid" && !o.delivery && (load.extra = (load.extra || 0) + 1) < 4) poll = setTimeout(load, 3000);   // отправка письма и SMS идёт следом
+    } catch (_) {
+      clearTimeout(poll); poll = setTimeout(load, 5000);
+    }
+  }
+  load();
+})();
+</script>
+</body>
+</html>

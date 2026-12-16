@@ -15,31 +15,52 @@
     return j;
   }
 
-  // из QR-ссылки берём код, из ручного ввода — сам код
+  // из QR-ссылки берём код (ссылка бывает и заглавными буквами), из ручного ввода — сам код
   function extract(text) {
     const s = String(text || "").trim();
-    const m = s.match(/\/t\/([A-Za-z0-9-]+)\/?$/);
+    const m = s.match(/\/t\/([A-Za-z0-9-]+)\/?$/i);
     return (m ? m[1] : s).replace(/[\s-]/g, "").toUpperCase();
+  }
+
+  // звук и вибрация: на шумном входе результат понятен, не глядя на экран
+  let audio = null;
+  function signal(kind) {
+    if ($("vibroOn").checked && navigator.vibrate) navigator.vibrate(kind === "ok" ? 120 : [90, 60, 90, 60, 220]);
+    if (!$("soundOn").checked) return;
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      const notes = kind === "ok" ? [[880, 0, 0.12], [1320, 0.13, 0.16]] : [[220, 0, 0.18], [180, 0.22, 0.3]];
+      for (const [f, t0, len] of notes) {
+        const o = audio.createOscillator(), g = audio.createGain();
+        o.type = kind === "ok" ? "sine" : "square"; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, audio.currentTime + t0);
+        g.gain.exponentialRampToValueAtTime(0.25, audio.currentTime + t0 + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + t0 + len);
+        o.connect(g).connect(audio.destination);
+        o.start(audio.currentTime + t0); o.stop(audio.currentTime + t0 + len + 0.02);
+      }
+    } catch (_) { /* без звука */ }
   }
 
   const RESULTS = {
     ok: ["ok", "ПРОХОД РАЗРЕШЁН"],
     used: ["warn", "БИЛЕТ УЖЕ ИСПОЛЬЗОВАН"],
     wrong_match: ["bad", "БИЛЕТ НА ДРУГОЙ МАТЧ"],
-    cancelled: ["bad", "ЗАКАЗ ОТМЕНЁН"],
+    cancelled: ["bad", "БИЛЕТ НЕДЕЙСТВИТЕЛЕН: ЗАКАЗ ОТМЕНЁН"],
     invalid: ["bad", "НЕДЕЙСТВИТЕЛЬНЫЙ БИЛЕТ"],
     error: ["warn", "ОШИБКА, ПОВТОРИТЕ"],
   };
 
   function show(result, t, note) {
     const [cls, title] = RESULTS[result] || RESULTS.error;
+    signal(cls === "ok" ? "ok" : "bad");
     const box = $("result");
     box.className = cls;
     box.replaceChildren();
     const big = document.createElement("div"); big.className = "big"; big.textContent = title;
     box.append(big);
     const lines = [];
-    if (result === "used" && t && t.usedAt) lines.push(`Вход был в ${time(t.usedAt)}${t.usedBy ? ", " + t.usedBy : ""}`);
+    if (result === "used" && t && t.usedAt) lines.push(`Вход был в ${time(t.usedAt)}${t.usedBy ? ", " + t.usedBy : ""}${t.usedStaff ? " (" + t.usedStaff + ")" : ""}`);
     if (result === "wrong_match" && t && t.match) lines.push(`Билет на: ${t.match.title}, ${when(t.match.startsAt)}`);
     if (note) lines.push(note);
     if (t) {
@@ -117,6 +138,7 @@
 
   async function loadMatches() {
     const me = await api("/api/staff/me");
+    $("staffName").textContent = me.staff ? me.staff.name : "";
     const sel = $("match");
     sel.replaceChildren();
     const now = Date.now();
@@ -135,7 +157,8 @@
     $("scanBox").classList.add("hidden");
     $("loginBox").classList.remove("hidden");
     $("loginMsg").textContent = msg || "";
-    $("password").focus();
+    $("login").value = localStorage.getItem("fc_login") || "";
+    ($("login").value ? $("password") : $("login")).focus();
   }
   async function showScanner() {
     $("loginBox").classList.add("hidden");
@@ -146,15 +169,24 @@
 
   $("loginBtn").addEventListener("click", async () => {
     $("loginMsg").textContent = "";
+    const login = $("login").value.trim().toLowerCase();
     try {
-      await api("/api/staff/login", { password: $("password").value });
+      await api("/api/staff/login", { login, password: $("password").value });
       $("password").value = "";
+      localStorage.setItem("fc_login", login);
       await showScanner();
     } catch (e) {
-      $("loginMsg").textContent = e.status === 401 ? "Неверный пароль" : e.status === 503 ? "Сканер не настроен на сервере" : "Не удалось войти, попробуйте ещё раз";
+      $("loginMsg").textContent = e.status === 401 ? "Неверный логин или пароль" : e.status === 503 ? "Сканер не настроен на сервере" : e.status === 429 ? "Слишком много попыток, подождите 10 минут" : "Не удалось войти, попробуйте ещё раз";
     }
   });
   $("password").addEventListener("keydown", e => { if (e.key === "Enter") $("loginBtn").click(); });
+  $("login").addEventListener("keydown", e => { if (e.key === "Enter") $("password").focus(); });
+  $("logoutBtn").addEventListener("click", async () => {
+    if (stream) toggleCamera();
+    await api("/api/staff/logout", {}).catch(() => {});
+    passed = 0; $("count").textContent = "";
+    showLogin("Вы вышли");
+  });
   $("camBtn").addEventListener("click", toggleCamera);
   $("manualBtn").addEventListener("click", () => { const v = $("manual").value; $("manual").value = ""; check(v); });
   $("manual").addEventListener("keydown", e => { if (e.key === "Enter") $("manualBtn").click(); });
