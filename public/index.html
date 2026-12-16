@@ -243,6 +243,7 @@
 <script src="seats-data.js"></script>
 <script src="layout-data.js"></script>
 <script src="boards.js"></script>
+<script src="people.js"></script>
 <script src="mascot.js"></script>
 <script type="module">
 const showFatal = msg => {
@@ -368,6 +369,8 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "hi
 const PR = Math.min(window.devicePixelRatio || 1, 2);
 renderer.setPixelRatio(PR);
 renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.getElementById("scene").appendChild(renderer.domElement);
 
 const controls = new THREE.OrbitControls(camera, renderer.domElement);
@@ -390,8 +393,13 @@ function overviewPose() {
 // свет: два режима (match — рабочее освещение как на фото, show — шоу), см. setLighting
 const hemi = new THREE.HemisphereLight(0xe6ecf8, 0x7a6f62, 1.15);
 scene.add(hemi);
+// основной верхний свет: даёт мягкие тени от людей, скамеек, ворот и маскота на паркете
 const key = new THREE.DirectionalLight(0xffffff, 0.45);
-key.position.set(30, 60, 40);
+key.position.set(14, 60, 22);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -30, right: 30, top: 22, bottom: -22, near: 10, far: 120 });
+key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02;
 scene.add(key);
 const washA = new THREE.PointLight(0x33c5ff, 1.1, 80, 1.6); washA.position.set(-24, 12, 0); scene.add(washA);
 const washB = new THREE.PointLight(0xf0c179, 1.1, 80, 1.6); washB.position.set(24, 12, 0); scene.add(washB);
@@ -409,23 +417,54 @@ const ground = new THREE.Mesh(new THREE.CircleGeometry(300, 64), new THREE.MeshS
 ground.rotation.x = -Math.PI / 2; ground.position.y = -0.05;
 scene.add(ground);
 
-// светлый паркет по всей площадке, как на фото
-const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(46 * Q, 30.4 * Q), new THREE.MeshStandardMaterial({ color: 0x9d8a68, roughness: 0.6 }));
+// светлый паркет (клён) по всей площадке, как на фото: доски вдоль поля, лаковый блеск
+const COURT_PXM = 60;
+function paintWood(x, wM, hM, pxm, seed) {
+  const rnd = mulberry32(seed);
+  x.fillStyle = "#dcc7a3"; x.fillRect(0, 0, wM * pxm, hM * pxm);
+  const bw = 0.09;   // ширина доски, м
+  for (let y = 0; y < hM; y += bw) {
+    let xs = -rnd() * 2;
+    while (xs < wM) {
+      const len = 1.2 + rnd() * 2.4, tone = rnd();
+      const r = 226 + Math.round((tone - 0.5) * 22), g = 205 + Math.round((tone - 0.5) * 22), b = 168 + Math.round((tone - 0.5) * 24);
+      x.fillStyle = `rgb(${r},${g},${b})`;
+      x.fillRect(xs * pxm, y * pxm, len * pxm, bw * pxm);
+      x.fillStyle = "rgba(120,90,50,0.18)";
+      x.fillRect((xs + len) * pxm - 1, y * pxm, 1, bw * pxm);
+      xs += len;
+    }
+    x.fillStyle = "rgba(120,90,50,0.12)";
+    x.fillRect(0, y * pxm, wM * pxm, 1);
+  }
+  for (let i = 0; i < wM * hM * 6; i++) {   // волокна
+    const gx = rnd() * wM * pxm, gy = rnd() * hM * pxm, l = (0.2 + rnd() * 0.6) * pxm;
+    x.fillStyle = rnd() < 0.5 ? "rgba(150,110,60,0.08)" : "rgba(255,245,225,0.12)";
+    x.fillRect(gx, gy, l, 1);
+  }
+}
+function woodTile() {
+  const c = document.createElement("canvas"); c.width = c.height = 6 * 64;
+  paintWood(c.getContext("2d"), 6, 6, 64, 11);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(46 * Q / 6, 30.4 * Q / 6);
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+}
+const lacquer = { roughness: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.35, metalness: 0, color: 0xd6cdbd };
+const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(46 * Q, 30.4 * Q), new THREE.MeshPhysicalMaterial({ map: woodTile(), ...lacquer }));
 floorMesh.rotation.x = -Math.PI / 2;
+floorMesh.receiveShadow = true;
 scene.add(floorMesh);
 
 // разметка как на фото: синяя — футзал/гандбол 40 × 20, красная — баскетбол 28 × 15, белая — волейбол 18 × 9
 function courtTexture() {
-  const PXM = 50, W = FLOOR.w, H = FLOOR.d;
+  const PXM = COURT_PXM, W = FLOOR.w, H = FLOOR.d;
   const c = document.createElement("canvas");
   c.width = Math.round(W * PXM); c.height = Math.round(H * PXM);
   const x = c.getContext("2d");
-  x.fillStyle = "#bba37a"; x.fillRect(0, 0, c.width, c.height);
+  paintWood(x, W, H, PXM, 7);
   x.save(); x.scale(PXM, PXM);
-  for (let i = 0; i < W; i += 0.2) {
-    x.fillStyle = i % 0.4 < 0.2 ? "rgba(255,240,205,.18)" : "rgba(120,80,30,.07)";
-    x.fillRect(i, 0, 0.2, H);
-  }
   x.translate(W / 2, H / 2);
   const pen = (color, w) => { x.strokeStyle = color; x.fillStyle = color; x.lineWidth = w; };
   const dot = (px, py, r) => { x.beginPath(); x.arc(px, py, r, 0, Math.PI * 2); x.fill(); };
@@ -444,8 +483,8 @@ function courtTexture() {
     x.beginPath(); x.arc(bx - sg * 1.575, 0, 6.75, sg > 0 ? Math.PI - 1.2 : -1.2, sg > 0 ? Math.PI + 1.2 : 1.2); x.stroke();
     seg(bx, -6.6, bx - sg * 2.99, -6.6); seg(bx, 6.6, bx - sg * 2.99, 6.6);
   });
-  // футзал (синяя) — основная
-  pen("#1d4fd2", 0.09);
+  // футзал (синяя) — основная: штрафные площади, отметки 6 и 10 м, зоны замен
+  pen("#1d4fd2", 0.08);
   x.strokeRect(-20, -10, 40, 20); seg(0, -10, 0, 10);
   x.beginPath(); x.arc(0, 0, 3, 0, Math.PI * 2); x.stroke();
   dot(0, 0, 0.13);
@@ -456,13 +495,16 @@ function courtTexture() {
   x.beginPath(); x.arc(20, 1.5, 6, Math.PI / 2, Math.PI); x.stroke();
   seg(14, -1.5, 14, 1.5);
   [-14, -10, 10, 14].forEach(px => dot(px, 0, 0.1));
+  [-1, 1].forEach(sg => { [5, 10].forEach(d => seg(sg * d, 10, sg * d, 10.8)); });
+  [[-20, -10], [20, -10], [-20, 10], [20, 10]].forEach(([cx, cy]) => { x.beginPath(); x.arc(cx, cy, 0.25, cy < 0 ? 0 : Math.PI, cy < 0 ? Math.PI : Math.PI * 2, false); x.stroke(); });
   x.restore();
   const t = new THREE.CanvasTexture(c);
   t.anisotropy = renderer.capabilities.getMaxAnisotropy();
   return t;
 }
-const court = new THREE.Mesh(new THREE.PlaneGeometry(FLOOR.w, FLOOR.d), new THREE.MeshStandardMaterial({ map: courtTexture(), roughness: 0.55, metalness: 0 }));
+const court = new THREE.Mesh(new THREE.PlaneGeometry(FLOOR.w, FLOOR.d), new THREE.MeshPhysicalMaterial({ map: courtTexture(), ...lacquer }));
 court.rotation.x = -Math.PI / 2; court.position.y = 0.03;
+court.receiveShadow = true;
 scene.add(court);
 
 function netTexture() {
@@ -482,16 +524,22 @@ function netMaterial(rx, ry, opacity) {
   return new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false });
 }
 
-// ворота 3 × 2 м на линиях поля длиной 40 м
-const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.4 });
+// ворота 3 × 2 м на линиях поля длиной 40 м: круглые стойки с красными полосами, сетка в объёме
+const white = new THREE.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.35 });
+const postRed = new THREE.MeshStandardMaterial({ color: 0xd23a3a, roughness: 0.35 });
 [-1, 1].forEach(sg => {
   const gx = sg * 20;
   const g = new THREE.Group();
-  [-1.5, 1.5].forEach(z => { const p = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2, 0.1), white); p.position.set(gx, 1, z); g.add(p); });
-  const bar = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 3.1), white); bar.position.set(gx, 2, 0); g.add(bar);
-  const back = new THREE.Mesh(new THREE.PlaneGeometry(3, 2), netMaterial(15, 10, 0.45)); back.rotation.y = Math.PI / 2; back.position.set(gx + sg * 1.0, 1, 0); g.add(back);
-  const top = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 3), netMaterial(5, 15, 0.45)); top.rotation.x = Math.PI / 2; top.position.set(gx + sg * 0.5, 2, 0); g.add(top);
-  [-1.5, 1.5].forEach(z => { const sd = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 2), netMaterial(5, 10, 0.45)); sd.position.set(gx + sg * 0.5, 1, z); g.add(sd); });
+  const post = (h, mat) => new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, h, 14), mat);
+  [-1.5, 1.5].forEach(z => {
+    for (let k = 0; k < 5; k++) { const p = post(0.4, k % 2 ? postRed : white); p.position.set(gx, 0.2 + k * 0.4, z); p.castShadow = true; g.add(p); }
+    const back = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 2, 8), white); back.position.set(gx + sg * 0.9, 1, z); g.add(back);
+  });
+  for (let k = 0; k < 8; k++) { const b = post(0.39, k % 2 ? postRed : white); b.rotation.x = Math.PI / 2; b.position.set(gx, 2, -1.5 + 0.195 + k * 0.39); b.castShadow = true; g.add(b); }
+  const ground = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 3, 8), white); ground.rotation.x = Math.PI / 2; ground.position.set(gx + sg * 0.9, 0.02, 0); g.add(ground);
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(3, 2), netMaterial(30, 20, 0.55)); back.rotation.y = Math.PI / 2; back.position.set(gx + sg * 0.9, 1, 0); g.add(back);
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 3), netMaterial(9, 30, 0.55)); top.rotation.x = Math.PI / 2; top.position.set(gx + sg * 0.45, 2, 0); g.add(top);
+  [-1.5, 1.5].forEach(z => { const sd = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 2), netMaterial(9, 20, 0.55)); sd.position.set(gx + sg * 0.45, 1, z); g.add(sd); });
   scene.add(g);
 });
 
@@ -506,7 +554,7 @@ const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.4 }
 // табло под куполом
 const logoImg = new Image();
 function stampCourtLogo() {
-  const cv = court.material.map.image, x = cv.getContext("2d"), d = 5.2 * 50;
+  const cv = court.material.map.image, x = cv.getContext("2d"), d = 5.2 * COURT_PXM;
   x.drawImage(logoImg, cv.width / 2 - d / 2, cv.height / 2 - d / 2, d, d);
   court.material.map.needsUpdate = true;
 }
@@ -603,7 +651,7 @@ const beams = [];
 }
 
 // ================= трибуны по контурам плана =================
-const COL = { tread: [0.30, 0.26, 0.40], riser: [0.17, 0.14, 0.23], side: [0.12, 0.10, 0.17], wall: [0.11, 0.09, 0.15] };
+const COL = { tread: [0.30, 0.31, 0.34], riser: [0.19, 0.2, 0.23], side: [0.14, 0.15, 0.17], wall: [0.12, 0.13, 0.15] };
 const sectorMeshes = [];
 const sectorMat = {};
 const W3 = (sec, t, s, y) => [sec.n[0] * t + sec.l[0] * s, y, sec.n[1] * t + sec.l[1] * s];
@@ -659,7 +707,7 @@ function octShape(o, shrink) {
   outer.holes.push(hole);
   const g = new THREE.ShapeGeometry(outer);
   g.rotateX(-Math.PI / 2);
-  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x3a3350, roughness: 0.9, side: THREE.DoubleSide }));
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x3b3e45, roughness: 0.9, side: THREE.DoubleSide }));
   m.position.y = AISLE_H - 0.03;
   scene.add(m);
 }
@@ -705,28 +753,53 @@ function boxAt(w, h, d, x, y, z, rx) {
   g.translate(x, y, z);
   return g;
 }
+// кресло: пластиковая чаша (цвет кресла) на чёрном металлическом каркасе, как на фото
+function tinted(geo, rgb) {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  const n = g.attributes.position.count, c = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) c.set(rgb, i * 3);
+  g.setAttribute("color", new THREE.BufferAttribute(c, 3));
+  return g;
+}
+const SHELL = [1, 1, 1], FRAME = [0.07, 0.075, 0.085];
 const seatGeom = THREE.BufferGeometryUtils.mergeBufferGeometries([
-  boxAt(0.44, 0.07, 0.42, 0, 0.44, 0.03),
-  boxAt(0.44, 0.52, 0.06, 0, 0.76, -0.2, -0.12),
-  boxAt(0.04, 0.05, 0.36, 0.235, 0.6, 0.02),
-  boxAt(0.04, 0.05, 0.36, -0.235, 0.6, 0.02),
-  boxAt(0.07, 0.42, 0.07, 0, 0.21, -0.05),
+  tinted(boxAt(0.44, 0.05, 0.38, 0, 0.45, 0.04), SHELL),
+  tinted(boxAt(0.44, 0.035, 0.06, 0, 0.432, 0.24, 0.5), SHELL),
+  tinted(boxAt(0.44, 0.27, 0.045, 0, 0.62, -0.16, -0.12), SHELL),
+  tinted(boxAt(0.42, 0.24, 0.045, 0, 0.86, -0.2, -0.26), SHELL),
+  tinted(boxAt(0.42, 0.035, 0.06, 0, 0.985, -0.235, -0.3), SHELL),
+  tinted(boxAt(0.035, 0.52, 0.06, 0.235, 0.27, -0.06), FRAME),
+  tinted(boxAt(0.035, 0.52, 0.06, -0.235, 0.27, -0.06), FRAME),
+  tinted(boxAt(0.05, 0.04, 0.34, 0.235, 0.62, 0.0), FRAME),
+  tinted(boxAt(0.05, 0.04, 0.34, -0.235, 0.62, 0.0), FRAME),
+  tinted(boxAt(0.46, 0.04, 0.05, 0, 0.4, -0.05), FRAME),
+  tinted(boxAt(0.5, 0.025, 0.12, 0, 0.012, -0.06), FRAME),
 ]);
-const seatMesh = new THREE.InstancedMesh(seatGeom, new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.05 }), seats.length);
+const seatMesh = new THREE.InstancedMesh(seatGeom, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.05 }), seats.length);
 seatMesh.frustumCulled = false;
-const bodyGeom = new THREE.CylinderGeometry(0.17, 0.2, 0.5, 10); bodyGeom.translate(0, 0.75, -0.04);
-const headGeom = new THREE.SphereGeometry(0.115, 10, 8); headGeom.translate(0, 1.13, -0.03);
-const bodyMesh = new THREE.InstancedMesh(bodyGeom, new THREE.MeshStandardMaterial({ roughness: 0.8 }), seats.length);
-const headMesh = new THREE.InstancedMesh(headGeom, new THREE.MeshStandardMaterial({ roughness: 0.7 }), seats.length);
-bodyMesh.frustumCulled = headMesh.frustumCulled = false;
+// зрители: сидят на проданных местах; часть болельщиков подняла руки
+const PG = window.FCPeople.spectatorGeoms(THREE);
+const crowdMat = r => new THREE.MeshStandardMaterial({ roughness: r });
+const crowd = {
+  torsoSit: new THREE.InstancedMesh(PG.torsoSit, crowdMat(0.85), seats.length),
+  torsoUp: new THREE.InstancedMesh(PG.torsoUp, crowdMat(0.85), seats.length),
+  legs: new THREE.InstancedMesh(PG.legs, crowdMat(0.9), seats.length),
+  skinSit: new THREE.InstancedMesh(PG.skinSit, crowdMat(0.65), seats.length),
+  skinUp: new THREE.InstancedMesh(PG.skinUp, crowdMat(0.65), seats.length),
+  hair: new THREE.InstancedMesh(PG.hair, crowdMat(0.9), seats.length),
+};
+Object.values(crowd).forEach(m => { m.frustumCulled = false; });
 const dummy = new THREE.Object3D();
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
-const BODY_COLORS = [0xd24a4a, 0x2d5fd6, 0xeeeeee, 0x2a2a30, 0xe8b13a, 0x39a36b, 0x8b5bd6, 0x1c8fa8];
-const SKIN = [0xf1c9a5, 0xd9a577, 0xb97c50, 0x8d5a3b];
+const SHIRTS = [0x1e63d6, 0x1e63d6, 0x2a6be0, 0x174ba8, 0xf2f2f2, 0xf2f2f2, 0x87cee6, 0x2a2a30, 0xd24a4a, 0xe8b13a, 0x39a36b, 0x8b5bd6, 0x5b6070];
+const PANTS = [0x1c2433, 0x2b3a5a, 0x34476e, 0x121318, 0x4a4f5a, 0x5c4a3a];
+const HAIR = [0x1a1410, 0x2a1d14, 0x3b2a1e, 0x6b4a2b, 0x0d0d0d, 0x8a8a8a, 0x1e63d6, 0xf2f2f2];
+const SKIN = [0xf1c9a5, 0xe2b38c, 0xd9a577, 0xb97c50, 0x8d5a3b];
 const prng = mulberry32(7);
 const rowMax = {};
 seats.forEach(s => { rowMax[s.sector] = Math.max(rowMax[s.sector] || 0, s.row); });
 const hash01 = i => { const v = Math.sin(i * 12.9898) * 43758.5453; return v - Math.floor(v); };
+const pick = arr => new THREE.Color(arr[Math.floor(prng() * arr.length)]);
 seats.forEach(s => {
   dummy.position.set(s.wx, s.wy, s.wz);
   dummy.rotation.set(0, s.yaw, 0);
@@ -737,22 +810,29 @@ seats.forEach(s => {
   dummy.scale.set(sc, sc, sc);
   dummy.updateMatrix();
   s.pmat = dummy.matrix.clone();
-  const hr = hash01(s.i);
-  if (INNER.has(s.sector)) {
-    s.real = hr < 0.5 ? new THREE.Color(0.8, 0.82, 0.88) : new THREE.Color(0.06 + hr * 0.05, 0.3 + hr * 0.1, 0.72);
-  } else {
-    const tt = (s.row - 7) / Math.max(1, rowMax[s.sector] - 7);
-    s.real = hr < 0.08 && tt < 0.25 ? new THREE.Color(0.8, 0.82, 0.88) : new THREE.Color(0.1 - tt * 0.07 + hr * 0.03, 0.4 - tt * 0.3 + hr * 0.04, 0.82 - tt * 0.4);
-  }
-  bodyMesh.setColorAt(s.i, new THREE.Color(BODY_COLORS[Math.floor(prng() * BODY_COLORS.length)]));
-  headMesh.setColorAt(s.i, new THREE.Color(SKIN[Math.floor(prng() * SKIN.length)]));
+  s.cheer = hash01(s.i * 3.7 + 1) < 0.12;
+  // цвета кресел как на фото: синие оттенки и светло-серые кресла россыпью, выше — светлее
+  const hr = hash01(s.i), tt = INNER.has(s.sector) ? (s.row - 1) / 6 : 0.3 + 0.7 * (s.row - 7) / Math.max(1, rowMax[s.sector] - 7);
+  const whiteChance = 0.06 + tt * 0.22;
+  s.real = hash01(s.i * 1.618 + 7) < whiteChance ? new THREE.Color(0.78 + hr * 0.08, 0.8 + hr * 0.08, 0.86 + hr * 0.06)
+    : new THREE.Color(0.05 + hr * 0.05, 0.26 + hr * 0.12 - tt * 0.06, 0.72 + hr * 0.12 - tt * 0.1);
+  s.cSold = s.real.clone().multiplyScalar(0.6);
+  s.cDim = s.real.clone().multiplyScalar(0.32);
+  s.cHi = s.real.clone().multiplyScalar(1.55).add(new THREE.Color(0.08, 0.1, 0.16));
+  const shirt = pick(SHIRTS);
+  crowd.torsoSit.setColorAt(s.i, shirt); crowd.torsoUp.setColorAt(s.i, shirt);
+  crowd.legs.setColorAt(s.i, pick(PANTS));
+  const skin = pick(SKIN);
+  crowd.skinSit.setColorAt(s.i, skin); crowd.skinUp.setColorAt(s.i, skin);
+  crowd.hair.setColorAt(s.i, pick(HAIR));
 });
-scene.add(seatMesh, bodyMesh, headMesh);
+scene.add(seatMesh, ...Object.values(crowd));
 
-const C_FREE = new THREE.Color(0.18, 0.46, 1.0), C_FREE_H = new THREE.Color(0.55, 0.78, 1.5), C_FREE_DIM = new THREE.Color(0.08, 0.17, 0.4);
-const C_SOLD = new THREE.Color(0.13, 0.1, 0.16), C_SEL = new THREE.Color(2.0, 1.3, 0.2), C_BLK = new THREE.Color(0.28, 0.3, 0.36);
-const C_HOVER = new THREE.Color(2.0, 1.9, 1.3), C_CLOSED = new THREE.Color(0.2, 0.2, 0.25);
+const C_SEL = new THREE.Color(2.0, 1.3, 0.2), C_BLK = new THREE.Color(0.22, 0.23, 0.26), C_SOLD = new THREE.Color(0.13, 0.1, 0.16);
+const C_HOVER = new THREE.Color(2.0, 1.9, 1.3), C_CLOSED = new THREE.Color(0.16, 0.16, 0.19);
 
+// Цвет кресла везде одинаковый — как в жизни (как в виде с места). Статус видно так:
+// на проданных сидят зрители, выбранное — золотое, закрытые — тёмные, в чужих секторах кресла приглушены.
 function paintSeats() {
   for (const s of seats) {
     const st = stateOf(s);
@@ -761,19 +841,50 @@ function paintSeats() {
     else if (st === "selected") c = C_SEL;
     else if (st === "closed") c = C_CLOSED;
     else if (st === "blocked") c = C_BLK;
-    else if (mode === "seat") c = s.real;
-    else if (st === "sold") c = C_SOLD;
-    else if (mode === "sector" && s.sector !== currentSector) c = C_FREE_DIM;
-    else if (mode === "overview" && s.sector === hoverSector) c = C_FREE_H;
-    else c = C_FREE;
+    else if (mode === "sector" && s.sector !== currentSector) c = s.cDim;
+    else if (st === "sold") c = s.cSold;
+    else if (mode === "overview" && s.sector === hoverSector) c = s.cHi;
+    else c = s.real;
     seatMesh.setColorAt(s.i, c);
     const sold = st === "sold";
-    bodyMesh.setMatrixAt(s.i, sold ? s.pmat : ZERO);
-    headMesh.setMatrixAt(s.i, sold ? s.pmat : ZERO);
+    const up = sold && s.cheer, down = sold && !s.cheer;
+    crowd.torsoSit.setMatrixAt(s.i, down ? s.pmat : ZERO);
+    crowd.skinSit.setMatrixAt(s.i, down ? s.pmat : ZERO);
+    crowd.torsoUp.setMatrixAt(s.i, up ? s.pmat : ZERO);
+    crowd.skinUp.setMatrixAt(s.i, up ? s.pmat : ZERO);
+    crowd.legs.setMatrixAt(s.i, sold ? s.pmat : ZERO);
+    crowd.hair.setMatrixAt(s.i, sold ? s.pmat : ZERO);
   }
   seatMesh.instanceColor.needsUpdate = true;
-  bodyMesh.instanceMatrix.needsUpdate = true;
-  headMesh.instanceMatrix.needsUpdate = true;
+  Object.values(crowd).forEach(m => { m.instanceMatrix.needsUpdate = true; });
+}
+
+// стеклянные ограждения с поручнем: перед первым рядом нижнего яруса и над стенкой верхнего, как на фото
+{
+  const glassPos = [], steel = [];
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0xc9ced6, metalness: 0.6, roughness: 0.3 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0xbfe0ff, transparent: true, opacity: 0.16, roughness: 0.05, metalness: 0.1, side: THREE.DoubleSide, depthWrite: false });
+  const rail = (a, b, r) => {
+    const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), d = B.clone().sub(A), len = d.length();
+    if (len < 0.05) return;
+    const g = new THREE.CylinderGeometry(r, r, len, 8);
+    g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())));
+    g.translate((A.x + B.x) / 2, (A.y + B.y) / 2, (A.z + B.z) / 2);
+    steel.push(g.toNonIndexed());
+  };
+  Object.keys(LAY).forEach(name => {
+    const sec = LAY[name], t = sec.t0 - 0.08, y0 = sec.inner ? 0 : rowH(sec, 0) - 0.05, h = sec.inner ? 1.05 : 0.95;
+    sec.b[0].forEach(([s0, s1]) => {
+      const a0 = W3(sec, t, s0, y0), a1 = W3(sec, t, s1, y0), b1 = W3(sec, t, s1, y0 + h), b0 = W3(sec, t, s0, y0 + h);
+      glassPos.push(...a0, ...a1, ...b1, ...a0, ...b1, ...b0);
+      rail(b0, b1, 0.03);
+      const n = Math.max(1, Math.round((s1 - s0) / 1.6));
+      for (let k = 0; k <= n; k++) { const sk = s0 + (s1 - s0) * k / n; rail(W3(sec, t, sk, y0), W3(sec, t, sk, y0 + h), 0.022); }
+    });
+  });
+  const gg = new THREE.BufferGeometry(); gg.setAttribute("position", new THREE.Float32BufferAttribute(glassPos, 3)); gg.computeVertexNormals();
+  const glass = new THREE.Mesh(gg, glassMat); glass.renderOrder = 2; scene.add(glass);
+  scene.add(new THREE.Mesh(THREE.BufferGeometryUtils.mergeBufferGeometries(steel), steelMat));
 }
 
 // LED-ленты по периметру
@@ -813,12 +924,13 @@ const ledLow = ribbon(octLoop(21.7 * Q, 13.9 * Q, 3.0 * Q), 0.05, 1.05, Boards.W
 const boardPlayer = new Boards.BoardPlayer(ledLow.c);
 boardPlayer.setData(BOARDS);
 
-// судейский стол и скамейки запасных: у края паркета перед секторами B
+// судейский стол и скамейки запасных: у края паркета перед секторами B; на скамейках запасные, у края — тренеры, за столом — судьи
 const benchSeats = [];
 {
   const zEdge = FLOOR.d / 2 + 1.1;
   const mat = (color, o = {}) => new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.6 }, o));
   const tableTop = mat(0x14193a), tableFront = mat(0x1e63d6), chairMat = mat(0x22262f), seatBlue = mat(0x2a6be0), white = mat(0xf2f4f8), screen = new THREE.MeshBasicMaterial({ color: 0x87cee6, toneMapped: false });
+  const shadowed = g => g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   const table = new THREE.Group();
   const top = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.06, 0.8), tableTop); top.position.y = 0.76; table.add(top);
   const front = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.72, 0.04), tableFront); front.position.set(0, 0.38, -0.4); table.add(front);
@@ -830,8 +942,12 @@ const benchSeats = [];
     const b = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.5, 0.05), chairMat); b.position.set(0, 0.72, 0.21); ch.add(b);
     const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.44), chairMat); leg.position.y = 0.22; ch.add(leg);
     ch.position.set(x, 0, 0.75); table.add(ch);
+    const official = window.FCPeople.person(THREE, { pose: "sit", shirt: 0x23262e, pants: 0x1b1d24, skin: [0xe2b38c, 0xd9a577, 0xb97c50][Math.abs(x) > 1 ? 0 : 1], hair: 0x1a1410, longSleeves: true, shadows: true });
+    official.position.set(x, 0, 0.72); official.rotation.y = Math.PI; table.add(official);
   });
-  table.position.set(0, 0, zEdge); scene.add(table);
+  table.position.set(0, 0, zEdge); shadowed(table); scene.add(table);
+  const KITS = { [-1]: { shirt: 0x1e63d6, pants: 0x1e63d6, socks: 0xf2f5fb }, [1]: { shirt: 0xf2f2f2, pants: 0xc8323c, socks: 0xc8323c } };
+  const busy = [0, 1, 2, 4, 5];   // занятые места на скамейке, остальные свободны (туда садится маскот)
   [-1, 1].forEach(side => {
     const bench = new THREE.Group();
     const frame = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.08, 0.5), chairMat); frame.position.y = 0.38; bench.add(frame);
@@ -840,16 +956,24 @@ const benchSeats = [];
       const x = -2.27 + i * 0.65;
       const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.07, 0.44), seatBlue); seat.position.set(x, 0.45, 0); bench.add(seat);
       const back = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.42, 0.06), seatBlue); back.position.set(x, 0.72, 0.21); bench.add(back);
-      benchSeats.push({ x: side * 6.0 + x, z: zEdge + 0.15, y: 0.47, face: Math.PI });
+      if (busy.includes(i)) {
+        const p = window.FCPeople.person(THREE, { pose: "sit", ...KITS[side], shorts: true, skin: SKIN[(i + side + 5) % SKIN.length], hair: [0x1a1410, 0x3b2a1e, 0x0d0d0d][i % 3], number: (side < 0 ? 4 : 7) + i * 2, shadows: true });
+        p.position.set(x, 0, 0.04); p.rotation.y = Math.PI; bench.add(p);
+      } else benchSeats.push({ x: side * 6.0 + x, z: zEdge + 0.15, y: 0.47, face: Math.PI });
     }
     [-2.4, 2.4].forEach(x => { const l = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.38, 0.45), chairMat); l.position.set(x, 0.19, 0); bench.add(l); });
+    // бутылки с водой и мячи у скамейки
+    for (let k = 0; k < 4; k++) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.22, 10), mat(0x87cee6, { transparent: true, opacity: 0.8 })); b.position.set(2.75 + k * 0.09, 0.11, -0.25); bench.add(b); }
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 12), mat(0xf6f6f6)); ball.position.set(-2.75, 0.1, -0.3); bench.add(ball);
     bench.position.set(side * 6.0, 0, zEdge + 0.15);
-    scene.add(bench);
+    shadowed(bench); scene.add(bench);
+    const coach = window.FCPeople.person(THREE, { pose: "stand", shirt: side < 0 ? 0x14193a : 0x2a2a30, pants: side < 0 ? 0x14193a : 0x2a2a30, skin: SKIN[side < 0 ? 1 : 3], hair: 0x2a1d14, longSleeves: true, armsCrossed: true, shadows: true });
+    coach.position.set(side * 9.4, 0, zEdge - 0.5); coach.rotation.y = Math.PI + side * 0.35; scene.add(coach);
   });
 }
 
 // маскот «Көксерек»
-const mascot = window.FCMascot ? window.FCMascot.create(THREE, { scale: 1.05, court: { hx: FLOOR.w / 2 - 2.5, hz: FLOOR.d / 2 - 1.5 }, benches: benchSeats, logoUrl: "logo-192.png" }) : null;
+const mascot = window.FCMascot ? window.FCMascot.create(THREE, { scale: 1.05, court: { hx: FLOOR.w / 2 - 2.5, hz: FLOOR.d / 2 - 1.5 }, benches: benchSeats, logoUrl: "logo-192.png", shadows: true }) : null;
 if (mascot) scene.add(mascot.group);
 
 // подписи секторов
@@ -1787,8 +1911,8 @@ setInterval(() => { if (!document.hidden) syncState(); }, 15000);
 setInterval(() => { if (!document.hidden) syncBoards(); }, 45000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) syncState(); });
 const LIGHTING = {
-  match: { bg: 0x16171c, fog: 0.0022, hemi: 0.6, sky: 0xe6ecf8, ground: 0x7a6f62, key: 0.25, wash: 0, spot: 0.2, shell: 0xa89d88, shellEm: 0x14110c, bloom: 0.2, show: false },
-  show: { bg: 0x080b1c, fog: 0.005, hemi: 0.75, sky: 0x7a86c8, ground: 0x0c1230, key: 0.35, wash: 0.45, spot: 0.3, shell: 0x0c1128, shellEm: 0x000000, bloom: 0.45, show: true },
+  match: { bg: 0x16171c, fog: 0.0022, hemi: 0.5, sky: 0xe6ecf8, ground: 0x7a6f62, key: 0.42, wash: 0, spot: 0.2, shell: 0xa89d88, shellEm: 0x14110c, bloom: 0.2, show: false },
+  show: { bg: 0x080b1c, fog: 0.005, hemi: 0.7, sky: 0x7a86c8, ground: 0x0c1230, key: 0.45, wash: 0.45, spot: 0.3, shell: 0x0c1128, shellEm: 0x000000, bloom: 0.45, show: true },
 };
 function setLighting(name) {
   const L = LIGHTING[name];
