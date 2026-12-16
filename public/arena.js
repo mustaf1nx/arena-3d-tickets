@@ -47,7 +47,7 @@
   // ---------- сцена ----------
   const canvas = $("c"), stage = $("stage");
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, FCQuality.pr));
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(34, 1, 0.5, 1400);
   const controls = new THREE.OrbitControls(camera, canvas);

@@ -14,9 +14,11 @@
   const merge = (THREE, list) => THREE.BufferGeometryUtils.mergeBufferGeometries(list.map(g => g.index ? g.toNonIndexed() : g));
 
   // Зритель в кресле. Начало координат — пол под креслом, лицом к +z. Сиденье на высоте ~0,48 м.
-  function spectatorGeoms(THREE) {
-    const seg = (a, b, r0, r1, s) => segment(THREE, a, b, r0, r1, s);
-    const el = (r, sx, sy, sz, x, y, z, w, h) => ellipsoid(THREE, r, sx, sy, sz, x, y, z, w, h);
+  // k — доля детализации: на слабых устройствах зрители проще (с ближней дистанции почти не видно)
+  function spectatorGeoms(THREE, k = 1) {
+    const N = (n, min) => Math.max(min, Math.round(n * k));
+    const seg = (a, b, r0, r1, s = 8) => segment(THREE, a, b, r0, r1, N(s, 6));
+    const el = (r, sx, sy, sz, x, y, z, w, h) => ellipsoid(THREE, r, sx, sy, sz, x, y, z, N(w, 6), N(h, 4));
     const torso = [
       el(1, 0.19, 0.29, 0.13, 0, 0.78, -0.07, 14, 10),          // корпус
       el(1, 0.22, 0.08, 0.13, 0, 1.0, -0.08, 12, 6),            // плечи
@@ -42,7 +44,7 @@
       el(1, 0.045, 0.035, 0.06, -0.15, 0.61, 0.28, 8, 6), el(1, 0.045, 0.035, 0.06, 0.15, 0.61, 0.28, 8, 6), // кисти
     ];
     const skinUp = skinSit.slice(0, 4).map(g => g.clone()).concat([el(1, 0.04, 0.06, 0.035, -0.335, 1.58, 0.03, 8, 6), el(1, 0.04, 0.06, 0.035, 0.335, 1.58, 0.03, 8, 6)]);
-    const hairGeo = new THREE.SphereGeometry(0.118, 14, 8, 0, Math.PI * 2, 0, 1.45); hairGeo.scale(0.95, 1.05, 1.02); hairGeo.rotateX(-0.25); hairGeo.translate(0, 1.21, -0.06);
+    const hairGeo = new THREE.SphereGeometry(0.118, N(14, 6), N(8, 4), 0, Math.PI * 2, 0, 1.45); hairGeo.scale(0.95, 1.05, 1.02); hairGeo.rotateX(-0.25); hairGeo.translate(0, 1.21, -0.06);
     return {
       torsoSit: merge(THREE, [...torso, ...armsSit]), torsoUp: merge(THREE, [...torso.map(g => g.clone()), ...armsUp]),
       legs: merge(THREE, [...legs, ...shoes]), skinSit: merge(THREE, skinSit), skinUp: merge(THREE, skinUp), hair: hairGeo,
@@ -54,7 +56,9 @@
     const M = (color, extra) => new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.7 }, extra));
     const shirt = M(o.shirt ?? 0x1e63d6), pants = M(o.pants ?? 0x1e63d6), skin = M(o.skin ?? 0xd9a577), hair = M(o.hair ?? 0x1a1410), sock = M(o.socks ?? 0xf2f5fb), shoe = M(o.shoes ?? 0x14161c, { roughness: 0.45 });
     const g = new THREE.Group(), sit = o.pose === "sit";
-    const add = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = !!o.shadows; g.add(m); return m; };
+    // части одного материала склеиваются в одну сетку: у человека 6 мешей вместо ~20
+    const parts = new Map();
+    const add = (geo, mat) => { if (!parts.has(mat)) parts.set(mat, []); parts.get(mat).push(geo); };
     const seg = (a, b, r0, r1, mat) => add(segment(THREE, a, b, r0, r1, 10), mat);
     const el = (r, sx, sy, sz, x, y, z, mat) => add(ellipsoid(THREE, r, sx, sy, sz, x, y, z, 16, 12), mat);
     const hipY = sit ? 0.5 : 0.95;
@@ -95,6 +99,10 @@
         }
       }
     });
+    for (const [mat, list] of parts) {
+      const m = new THREE.Mesh(merge(THREE, list), mat);
+      m.castShadow = !!o.shadows; g.add(m);
+    }
     return g;
   }
 

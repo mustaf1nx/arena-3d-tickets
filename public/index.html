@@ -243,6 +243,7 @@
 <script src="seats-data.js"></script>
 <script src="layout-data.js"></script>
 <script src="boards.js"></script>
+<script src="quality.js"></script>
 <script src="people.js"></script>
 <script src="mascot.js"></script>
 <script type="module">
@@ -269,11 +270,14 @@ function applyState(d) {
   MATCH = d.match;
   STATE = { tiers: d.tiers, sectorPrices: d.sectorPrices || {}, closed: new Set(d.closedSectors), sold: new Set(d.sold), max: d.maxSeatsPerOrder, vip: d.vip || {} };
 }
-applyState(await api(`/api/matches/${firstMatch.id}/state`));
-let VIPINFO = {};
-try { VIPINFO = (await api("/api/vip-info")).boxes || {}; } catch (_) { /* без описаний панель покажет только цены */ }
-let BOARDS = { slides: [], nextMatch: null, clubLogo: "/logo.png" };
-try { BOARDS = await api("/api/boards"); } catch (_) { /* борты покажут заставку */ }
+const [stateData, vipData, boardsData] = await Promise.all([
+  api(`/api/matches/${firstMatch.id}/state`),
+  api("/api/vip-info").catch(() => ({})),   // без описаний панель покажет только цены
+  api("/api/boards").catch(() => null),     // без бортов покажем заставку
+]);
+applyState(stateData);
+let VIPINFO = vipData.boxes || {};
+let BOARDS = boardsData || { slides: [], nextMatch: null, clubLogo: "/logo.png" };
 let cubeUrl = MATCH.cubeImage || null;
 let cubeImg = await Boards.loadImage(cubeUrl);
 const fmtDate = iso => new Date(iso).toLocaleString("ru-RU", { timeZone: "Asia/Almaty", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
@@ -365,12 +369,12 @@ scene.fog = new THREE.FogExp2(0x080b1c, 0.005);
 
 const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.1, 700);
 camera.rotation.order = "YXZ";
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-const PR = Math.min(window.devicePixelRatio || 1, 2);
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+let PR = Math.min(window.devicePixelRatio || 1, FCQuality.pr);
 renderer.setPixelRatio(PR);
 renderer.setSize(innerWidth, innerHeight);
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.enabled = FCQuality.shadows;
+renderer.shadowMap.type = FCQuality.softShadows ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 document.getElementById("scene").appendChild(renderer.domElement);
 
 const controls = new THREE.OrbitControls(camera, renderer.domElement);
@@ -397,7 +401,7 @@ scene.add(hemi);
 const key = new THREE.DirectionalLight(0xffffff, 0.45);
 key.position.set(14, 60, 22);
 key.castShadow = true;
-key.shadow.mapSize.set(2048, 2048);
+key.shadow.mapSize.set(FCQuality.shadowMap, FCQuality.shadowMap);
 Object.assign(key.shadow.camera, { left: -30, right: 30, top: 22, bottom: -22, near: 10, far: 120 });
 key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02;
 scene.add(key);
@@ -418,7 +422,7 @@ ground.rotation.x = -Math.PI / 2; ground.position.y = -0.05;
 scene.add(ground);
 
 // светлый паркет (клён) по всей площадке, как на фото: доски вдоль поля, лаковый блеск
-const COURT_PXM = 60;
+const COURT_PXM = FCQuality.courtPxM;
 function paintWood(x, wM, hM, pxm, seed) {
   const rnd = mulberry32(seed);
   x.fillStyle = "#dcc7a3"; x.fillRect(0, 0, wM * pxm, hM * pxm);
@@ -451,7 +455,7 @@ function woodTile() {
   t.anisotropy = renderer.capabilities.getMaxAnisotropy();
   return t;
 }
-const lacquer = { roughness: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.35, metalness: 0, color: 0xd6cdbd };
+const lacquer = { roughness: 0.5, clearcoat: FCQuality.tier === "low" ? 0 : 0.3, clearcoatRoughness: 0.35, metalness: 0, color: 0xd6cdbd };
 const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(46 * Q, 30.4 * Q), new THREE.MeshPhysicalMaterial({ map: woodTile(), ...lacquer }));
 floorMesh.rotation.x = -Math.PI / 2;
 floorMesh.receiveShadow = true;
@@ -777,8 +781,8 @@ const seatGeom = THREE.BufferGeometryUtils.mergeBufferGeometries([
 ]);
 const seatMesh = new THREE.InstancedMesh(seatGeom, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.05 }), seats.length);
 seatMesh.frustumCulled = false;
-// зрители: сидят на проданных местах; часть болельщиков подняла руки
-const PG = window.FCPeople.spectatorGeoms(THREE);
+// зрители: сидят на проданных местах; часть болельщиков подняла руки. Рисуются только проданные места (rebuildCrowd)
+const PG = window.FCPeople.spectatorGeoms(THREE, FCQuality.detail);
 const crowdMat = r => new THREE.MeshStandardMaterial({ roughness: r });
 const crowd = {
   torsoSit: new THREE.InstancedMesh(PG.torsoSit, crowdMat(0.85), seats.length),
@@ -788,7 +792,7 @@ const crowd = {
   skinUp: new THREE.InstancedMesh(PG.skinUp, crowdMat(0.65), seats.length),
   hair: new THREE.InstancedMesh(PG.hair, crowdMat(0.9), seats.length),
 };
-Object.values(crowd).forEach(m => { m.frustumCulled = false; });
+Object.values(crowd).forEach(m => { m.frustumCulled = false; m.setColorAt(0, new THREE.Color(1, 1, 1)); m.count = 0; });
 const dummy = new THREE.Object3D();
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 const SHIRTS = [0x1e63d6, 0x1e63d6, 0x2a6be0, 0x174ba8, 0xf2f2f2, 0xf2f2f2, 0x87cee6, 0x2a2a30, 0xd24a4a, 0xe8b13a, 0x39a36b, 0x8b5bd6, 0x5b6070];
@@ -819,13 +823,26 @@ seats.forEach(s => {
   s.cSold = s.real.clone().multiplyScalar(0.6);
   s.cDim = s.real.clone().multiplyScalar(0.32);
   s.cHi = s.real.clone().multiplyScalar(1.55).add(new THREE.Color(0.08, 0.1, 0.16));
-  const shirt = pick(SHIRTS);
-  crowd.torsoSit.setColorAt(s.i, shirt); crowd.torsoUp.setColorAt(s.i, shirt);
-  crowd.legs.setColorAt(s.i, pick(PANTS));
-  const skin = pick(SKIN);
-  crowd.skinSit.setColorAt(s.i, skin); crowd.skinUp.setColorAt(s.i, skin);
-  crowd.hair.setColorAt(s.i, pick(HAIR));
+  s.cShirt = pick(SHIRTS); s.cPants = pick(PANTS); s.cSkin = pick(SKIN); s.cHair = pick(HAIR);
 });
+// толпа: матрицы и цвета пишутся подряд, только для проданных мест; пустые места не рисуются вовсе
+let crowdSig = null;
+function rebuildCrowd() {
+  const sold = seats.filter(s => stateOf(s) === "sold");
+  const sig = sold.map(s => s.i).join(",");
+  if (sig === crowdSig) return;
+  crowdSig = sig;
+  const sit = sold.filter(s => !s.cheer), up = sold.filter(s => s.cheer);
+  const put = (mesh, list, color) => {
+    list.forEach((s, k) => { mesh.setMatrixAt(k, s.pmat); if (color) mesh.setColorAt(k, s[color]); });
+    mesh.count = list.length;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (color) mesh.instanceColor.needsUpdate = true;
+  };
+  put(crowd.torsoSit, sit, "cShirt"); put(crowd.skinSit, sit, "cSkin");
+  put(crowd.torsoUp, up, "cShirt"); put(crowd.skinUp, up, "cSkin");
+  put(crowd.legs, sold, "cPants"); put(crowd.hair, sold, "cHair");
+}
 scene.add(seatMesh, ...Object.values(crowd));
 
 const C_SEL = new THREE.Color(2.0, 1.3, 0.2), C_BLK = new THREE.Color(0.22, 0.23, 0.26), C_SOLD = new THREE.Color(0.13, 0.1, 0.16);
@@ -846,17 +863,8 @@ function paintSeats() {
     else if (mode === "overview" && s.sector === hoverSector) c = s.cHi;
     else c = s.real;
     seatMesh.setColorAt(s.i, c);
-    const sold = st === "sold";
-    const up = sold && s.cheer, down = sold && !s.cheer;
-    crowd.torsoSit.setMatrixAt(s.i, down ? s.pmat : ZERO);
-    crowd.skinSit.setMatrixAt(s.i, down ? s.pmat : ZERO);
-    crowd.torsoUp.setMatrixAt(s.i, up ? s.pmat : ZERO);
-    crowd.skinUp.setMatrixAt(s.i, up ? s.pmat : ZERO);
-    crowd.legs.setMatrixAt(s.i, sold ? s.pmat : ZERO);
-    crowd.hair.setMatrixAt(s.i, sold ? s.pmat : ZERO);
   }
   seatMesh.instanceColor.needsUpdate = true;
-  Object.values(crowd).forEach(m => { m.instanceMatrix.needsUpdate = true; });
 }
 
 // стеклянные ограждения с поручнем: перед первым рядом нижнего яруса и над стенкой верхнего, как на фото
@@ -1331,12 +1339,13 @@ document.getElementById("vpRoom").addEventListener("click", () => {
 layoutVipSeats();
 
 // ================= постобработка =================
-const rt = new THREE.WebGLRenderTarget(innerWidth * PR, innerHeight * PR, { samples: 4 });
+const rt = new THREE.WebGLRenderTarget(innerWidth * PR, innerHeight * PR);
 const composer = new THREE.EffectComposer(renderer, rt);
 composer.setPixelRatio(PR);
 composer.setSize(innerWidth, innerHeight);
 composer.addPass(new THREE.RenderPass(scene, camera));
 const bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.3, 0.5, 0.9);
+bloomPass.enabled = FCQuality.bloom;
 composer.addPass(bloomPass);
 
 // ================= камера: полёты и вид с места =================
@@ -1632,9 +1641,37 @@ window.addEventListener("keydown", e => {
 
 // ================= цикл =================
 const clock = new THREE.Clock();
-let prevT = 0;
+let prevT = 0, lastDraw = 0, frameCap = FCQuality.fps;
+function setPixelRatio(v) {
+  PR = Math.min(PR, v);
+  renderer.setPixelRatio(PR); composer.setPixelRatio(PR);
+  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+}
+// авто-качество: если кадры в среднем медленнее ~40 fps, снижаем нагрузку по одному шагу (не при ?q=)
+const DOWN = [
+  () => { if (!bloomPass.enabled) return false; bloomPass.enabled = false; return true; },
+  () => { if (PR <= 1.25) return false; setPixelRatio(1.25); return true; },
+  () => { if (PR <= 1) return false; setPixelRatio(1); return true; },
+  () => { if (!renderer.shadowMap.enabled) return false; renderer.shadowMap.enabled = false; return true; },
+  () => { if (frameCap === 30) return false; frameCap = 30; return true; },
+];
+let tuneStep = FCQuality.auto ? 0 : DOWN.length, tuneWarm = 0, tuneDts = [];
+function tune(dt) {
+  if (tuneStep >= DOWN.length || dt > 1000) return;   // пауза вкладки, а не тормоз
+  if (++tuneWarm < 45) return;          // прогрев: первые кадры тормозят из-за компиляции шейдеров
+  tuneDts.push(dt);
+  if (tuneDts.length < 60) return;
+  const median = tuneDts.sort((a, b) => a - b)[30];
+  tuneWarm = 0; tuneDts = [];
+  if (median < 24) { tuneStep = DOWN.length; return; }
+  while (tuneStep < DOWN.length && !DOWN[tuneStep]()) tuneStep++;
+  tuneStep++;
+}
 function animate(now) {
   requestAnimationFrame(animate);
+  if (frameCap && now - lastDraw < 1000 / frameCap - 4) return;
+  tune(now - lastDraw);
+  lastDraw = now;
   const t = clock.getElapsedTime();
   if (mascot) mascot.update(t - prevT, t, camera);
   prevT = t;
@@ -1732,6 +1769,7 @@ function refreshLabels() {
   $("tagUpper").textContent = `ВЕРХНИЙ ЯРУС · от ${uf ? fmt(uf) : "—"}`;
 }
 function refreshAll() {
+  rebuildCrowd();
   paintSeats();
   paintVip();
   refreshLabels();
@@ -1937,7 +1975,7 @@ requestAnimationFrame(animate);
   if (vipName && VIP_NAMES.includes(vipName)) setTimeout(() => openVip(vipName), 400);
   else if (sectorName && bySector[sectorName]) setTimeout(() => enterSector(sectorName), 400);
 }
-window.__app = { get mode() { return mode; }, seats, byId, selected, stateOf, enterSector, enterSeat, getState: () => STATE, getMatch: () => MATCH, openVip, toggleVipSeat, toggleVipWhole, vipSeatObj, vipSel, VIPBOX, camera, controls, mascot };
+window.__app = { get mode() { return mode; }, seats, byId, selected, stateOf, enterSector, enterSeat, getState: () => STATE, getMatch: () => MATCH, openVip, toggleVipSeat, toggleVipWhole, vipSeatObj, vipSel, VIPBOX, camera, controls, mascot, renderer, composer, scene, refreshAll, get bloomOn() { return bloomPass.enabled; }, get tuning() { return { tuneStep, tuneWarm, n: tuneDts.length, frameCap }; }, tune };
 </script>
 </body>
 </html>
