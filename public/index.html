@@ -291,14 +291,27 @@ function splashAfterFirstFrame() {
   setTimeout(hideSplash, splashSkip ? 0 : Math.max(0, SPLASH_MIN_MS - (performance.now() - splashT0)));
 }
 splashEl.addEventListener("click", () => { splashSkip = true; if (splashFirst) hideSplash(); });
-await splashTick(8, "Загружаем арену…");
-const showFatal = msg => {
+// сбой запуска не должен прятаться за заставкой: показываем причину поверх неё
+let fatalShown = false;
+function showFatal(msg, detail) {
   hideSplash();
+  if (fatalShown) return;
+  fatalShown = true;
   const d = document.createElement("div");
-  d.style.cssText = "position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:#080b1c;color:#fff;font:18px Segoe UI,Arial;text-align:center;padding:24px";
+  d.style.cssText = "position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#080b1c;color:#fff;font:18px Segoe UI,Arial;text-align:center;padding:24px";
   d.textContent = msg;
+  if (detail) { const s = document.createElement("small"); s.style.cssText = "font-size:13px;opacity:.6;max-width:640px"; s.textContent = detail; d.appendChild(s); }
   document.body.appendChild(d);
-};
+}
+const launchFailed = e => { if (!splashFirst) showFatal("Арену не удалось запустить в этом браузере. Обновите страницу; если не помогло, откройте сайт в Chrome или Edge с включённым аппаратным ускорением.", String((e && (e.message || e)) || "").slice(0, 200)); };
+window.addEventListener("error", ev => launchFailed(ev.error || ev.message));
+window.addEventListener("unhandledrejection", ev => launchFailed(ev.reason));
+function hasWebGL() {
+  try { const c = document.createElement("canvas"); return !!(c.getContext("webgl2") || c.getContext("webgl")); } catch (_) { return false; }
+}
+if (!hasWebGL()) { showFatal("3D не работает в этом браузере. Включите аппаратное ускорение (Настройки → Система → «Использовать аппаратное ускорение») и обновите страницу.", "WebGL недоступен"); await new Promise(() => {}); }
+setTimeout(() => { if (splashOn && !splashFirst) splashText.textContent = "Ещё грузим… если долго, обновите страницу"; }, 25000);
+await splashTick(8, "Загружаем арену…");
 async function api(url, opts) {
   const r = await fetch(url, opts);
   let j = null;
