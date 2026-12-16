@@ -306,10 +306,7 @@ function showFatal(msg, detail) {
 const launchFailed = e => { if (!splashFirst) showFatal("Арену не удалось запустить в этом браузере. Обновите страницу; если не помогло, откройте сайт в Chrome или Edge с включённым аппаратным ускорением.", String((e && (e.message || e)) || "").slice(0, 200)); };
 window.addEventListener("error", ev => launchFailed(ev.error || ev.message));
 window.addEventListener("unhandledrejection", ev => launchFailed(ev.reason));
-function hasWebGL() {
-  try { const c = document.createElement("canvas"); return !!(c.getContext("webgl2") || c.getContext("webgl")); } catch (_) { return false; }
-}
-if (!hasWebGL()) { showFatal("3D не работает в этом браузере. Включите аппаратное ускорение (Настройки → Система → «Использовать аппаратное ускорение») и обновите страницу.", "WebGL недоступен"); await new Promise(() => {}); }
+if (!FCQuality.webgl) { showFatal("3D не работает в этом браузере. Включите аппаратное ускорение (Настройки → Система → «Использовать аппаратное ускорение») и обновите страницу.", "WebGL недоступен"); await new Promise(() => {}); }
 setTimeout(() => { if (splashOn && !splashFirst) splashText.textContent = "Ещё грузим… если долго, обновите страницу"; }, 25000);
 await splashTick(8, "Загружаем арену…");
 async function api(url, opts) {
