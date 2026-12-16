@@ -13,36 +13,20 @@
   button { font: inherit; }
   #scene { position: fixed; inset: 0; }
   #scene canvas { display: block; touch-action: none; }
-/* заставка: статичный дизайн без фото; линии корта и кольцо арены рисуются, логотип и название выходят, полоска — реальная загрузка */
-#scene.pre { transform: scale(1.12); transition: transform 2.4s cubic-bezier(.16,.8,.2,1); }
-#splash { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; cursor: pointer; color: #fff; background: radial-gradient(ellipse 80% 70% at 50% 42%, #173f7c 0%, #0c1f42 46%, #060c1d 100%); transition: opacity .9s ease, transform 1.1s cubic-bezier(.2,.7,.2,1), filter .9s ease; }
-#splash.out { opacity: 0; transform: scale(1.12); filter: blur(10px); pointer-events: none; }
-/* только transform и opacity: такие анимации идут в компоновщике и не встают, пока основной поток строит сцену */
-#splash .court { position: absolute; left: 50%; top: 46%; width: min(880px, 130vw); height: auto; transform: translate(-50%, -50%); opacity: 0; animation: courtIn 1.6s cubic-bezier(.2, .7, .2, 1) .05s forwards; will-change: transform, opacity; }
-#splash .court .line { fill: none; stroke: #87cee6; stroke-width: 1.2; opacity: .4; }
-#splash .court .ring { stroke: #f0c179; stroke-width: 1.1; opacity: .75; }
-#splash .beam { position: absolute; top: -20%; bottom: -20%; left: 0; width: 160px; background: linear-gradient(90deg, transparent, rgba(240, 193, 121, .2), rgba(135, 206, 230, .26), transparent); transform: translateX(-30vw) skewX(-18deg); animation: beam 2.6s cubic-bezier(.5, 0, .3, 1) .9s forwards; mix-blend-mode: screen; pointer-events: none; will-change: transform; }
-#splash .splash-in { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; padding: 0 20px; }
-#splash .splash-logo { width: 96px; height: 96px; filter: drop-shadow(0 0 26px rgba(135, 206, 230, .5)); animation: pop 1s cubic-bezier(.2, .9, .25, 1.25) .25s both; }
-#splash .splash-kicker { font-size: 12px; font-weight: 600; letter-spacing: .34em; text-transform: uppercase; color: #87cee6; animation: rise .8s ease .75s both; }
-#splash .splash-title { position: relative; overflow: hidden; margin: 0; padding: .06em .04em; font-size: clamp(46px, 10vw, 120px); font-weight: 800; line-height: 1; letter-spacing: .05em; background: linear-gradient(100deg, #fff 0%, #87cee6 45%, #f0c179 100%); -webkit-background-clip: text; background-clip: text; color: transparent; animation: rise .9s ease 1s both; }
-#splash .splash-title::after { content: attr(data-text); position: absolute; inset: 0; background: linear-gradient(100deg, transparent 42%, rgba(255, 255, 255, .95) 50%, transparent 58%); -webkit-background-clip: text; background-clip: text; color: transparent; transform: translateX(-100%); animation: sheen 2.8s ease-in-out 2.2s infinite; }
-#splash .splash-sub { font-size: clamp(14px, 2.2vw, 18px); color: rgba(255, 255, 255, .78); letter-spacing: .04em; animation: rise .9s ease 1.25s both; }
-#splash .splash-foot { position: absolute; bottom: max(36px, env(safe-area-inset-bottom)); left: 0; right: 0; margin: 0 auto; width: min(300px, 78vw); display: flex; flex-direction: column; align-items: center; gap: 12px; animation: rise .8s ease 1.4s both; }
+/* заставка: простая, логотип со свечением; анимации только opacity; сцена не перерисовывается, пока заставка на экране */
+#splash { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; color: #fff; background: radial-gradient(ellipse 80% 70% at 50% 42%, #173f7c 0%, #0c1f42 46%, #060c1d 100%); transition: opacity .6s ease; }
+#splash.out { opacity: 0; pointer-events: none; }
+#splash .splash-in { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; padding: 0 20px; animation: fadeIn .8s ease both; }
+#splash .splash-logo { width: 96px; height: 96px; filter: drop-shadow(0 0 26px rgba(135, 206, 230, .5)); }
+#splash .splash-kicker { font-size: 12px; font-weight: 600; letter-spacing: .34em; text-transform: uppercase; color: #87cee6; }
+#splash .splash-title { margin: 0; font-size: clamp(46px, 10vw, 120px); font-weight: 800; line-height: 1; letter-spacing: .05em; background: linear-gradient(100deg, #fff 0%, #87cee6 45%, #f0c179 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+#splash .splash-sub { font-size: clamp(14px, 2.2vw, 18px); color: rgba(255, 255, 255, .78); letter-spacing: .04em; }
+#splash .splash-foot { position: absolute; bottom: max(36px, env(safe-area-inset-bottom)); left: 0; right: 0; margin: 0 auto; width: min(300px, 78vw); display: flex; flex-direction: column; align-items: center; gap: 12px; }
 #splash .splash-bar { width: 100%; height: 3px; border-radius: 3px; background: rgba(255, 255, 255, .14); overflow: hidden; }
-#splash .splash-bar i { display: block; width: 100%; height: 100%; transform: scaleX(0); transform-origin: left center; background: linear-gradient(90deg, #87cee6, #f0c179); box-shadow: 0 0 12px rgba(240, 193, 121, .6); transition: transform .7s cubic-bezier(.3, .7, .2, 1); }
+#splash .splash-bar i { display: block; width: 100%; height: 100%; transform: scaleX(0); transform-origin: left center; background: linear-gradient(90deg, #87cee6, #f0c179); transition: transform .6s ease-out; }
 #splash .splash-text { font-size: 11px; font-weight: 600; letter-spacing: .22em; text-transform: uppercase; color: rgba(255, 255, 255, .6); }
-@keyframes courtIn { from { opacity: 0; transform: translate(-50%, -50%) scale(.84); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
-@keyframes beam { to { transform: translateX(130vw) skewX(-18deg); } }
-@keyframes sheen { 0% { transform: translateX(-100%); } 55%, 100% { transform: translateX(100%); } }
-@keyframes pop { from { opacity: 0; transform: scale(.55); } to { opacity: 1; transform: none; } }
-@keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) {
-  #splash, #scene.pre { transition: none; }
-  #splash .court { animation: none; opacity: 1; }
-  #splash .beam, #splash .splash-title::after { display: none; }
-  #splash .splash-logo, #splash .splash-kicker, #splash .splash-title, #splash .splash-sub, #splash .splash-foot { animation: none; }
-}
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { #splash, #splash .splash-bar i { transition: none; } #splash .splash-in { animation: none; } }
 
   .top { position: fixed; top: 0; left: 0; right: 0; z-index: 2; display: flex; align-items: center; gap: 16px; padding: 16px 24px; pointer-events: none; }
   .top > * { pointer-events: auto; }
@@ -165,21 +149,12 @@
 </style>
 </head>
 <body>
-<div id="scene" class="pre"></div>
+<div id="scene"></div>
 <div id="splash" title="Нажмите, чтобы пропустить">
-  <svg class="court" viewBox="0 0 400 200" aria-hidden="true">
-    <ellipse class="line ring" cx="200" cy="100" rx="196" ry="94" pathLength="1"/>
-    <rect class="line" x="60" y="40" width="280" height="120" pathLength="1"/>
-    <path class="line" d="M200 40 V160" pathLength="1"/>
-    <circle class="line" cx="200" cy="100" r="22" pathLength="1"/>
-    <path class="line" d="M60 70 H80 A30 30 0 0 1 80 130 H60" pathLength="1"/>
-    <path class="line" d="M340 70 H320 A30 30 0 0 0 320 130 H340" pathLength="1"/>
-  </svg>
-  <div class="beam"></div>
   <div class="splash-in">
     <img class="splash-logo" src="logo-192.png" alt="">
     <div class="splash-kicker">Футзальная арена · 4384 места</div>
-    <h1 class="splash-title" data-text="FC SEMEY">FC SEMEY</h1>
+    <h1 class="splash-title">FC SEMEY</h1>
     <div class="splash-sub">Выберите место на арене</div>
   </div>
   <div class="splash-foot">
@@ -310,11 +285,10 @@ function splashStep(p, text) {
 // показывает шаг и отдаёт управление браузеру, чтобы он нарисовал заставку и не залип на долгой задаче
 const splashTick = (p, text) => { splashStep(p, text); return new Promise(r => { requestAnimationFrame(() => r()); setTimeout(r, 60); }); };
 function hideSplash() {
-  document.getElementById("scene").classList.remove("pre");
   if (!splashOn) return;
   splashOn = false;
   splashEl.classList.add("out");
-  setTimeout(() => splashEl.remove(), 1200);
+  setTimeout(() => splashEl.remove(), 700);
 }
 function splashAfterFirstFrame() {
   splashFirst = true;
@@ -1756,6 +1730,7 @@ function tune(dt) {
 }
 function animate(now) {
   requestAnimationFrame(animate);
+  if (splashOn && splashFirst) return;   // пока заставка на экране, сцену не перерисовываем: первый кадр уже на холсте
   if (frameCap && now - lastDraw < 1000 / frameCap - 4) return;
   tune(now - lastDraw);
   lastDraw = now;
