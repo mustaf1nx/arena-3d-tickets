@@ -142,9 +142,10 @@ const passwordOk = input => sameSecret(input, ADMIN_PASSWORD);
 
 // ---------- ограничение частоты ----------
 const hits = new Map();
-function limiter(name, max, windowMs) {
+// keyOf: по чему считать (по умолчанию по IP). Для опросов лучше по заказу или сессии: за одним IP сидят многие.
+function limiter(name, max, windowMs, keyOf = req => req.ip) {
   return (req, res, next) => {
-    const key = name + "|" + req.ip, now = Date.now();
+    const key = name + "|" + keyOf(req), now = Date.now();
     const arr = (hits.get(key) || []).filter(t => now - t < windowMs);
     if (arr.length >= max) return res.status(429).json({ error: "too_many_requests" });
     arr.push(now); hits.set(key, arr);
@@ -242,13 +243,13 @@ app.get("/api/matches/:id/activities", (req, res) => {
 });
 
 // вызов перед заказом: браузер решает одну задачу (около секунды), бот тратит на это вычисления на каждый заказ
-app.get("/api/challenge", limiter("challenge", 120, 60e3), (req, res) => {
+app.get("/api/challenge", limiter("challenge", Number(process.env.CHALLENGE_RATE_LIMIT) || 1200, 60e3), (req, res) => {
   ANTI.ensureSession(req, res);
   res.json(ANTI.newChallenge(16));
 });
 
 // очередь ожидания: пустит ли нас уже, а если нет — где мы в очереди
-app.get("/api/matches/:id/queue", limiter("queue", 240, 60e3), (req, res) => {
+app.get("/api/matches/:id/queue", limiter("queue", 60, 60e3, req => ANTI.parseCookies(req.headers.cookie).fc_sess || req.ip), (req, res) => {
   const m = findMatch(req.params.id);
   if (!m || m.status === "draft") return res.status(404).json({ error: "not_found" });
   if (!(m.queue && m.queue.enabled)) return res.json({ enabled: false, admitted: true });
@@ -260,7 +261,7 @@ const PHONE_RE = /^\+?\d[\d\s()-]{9,19}$/;
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 
 // лимит по IP щадящий: за одним мобильным IP может сидеть много честных покупателей. Основной лимит — по сессии.
-app.post("/api/matches/:id/orders", limiter("order", Number(process.env.ORDER_RATE_LIMIT) || 300, 60e3), async (req, res) => {
+app.post("/api/matches/:id/orders", limiter("order", Number(process.env.ORDER_RATE_LIMIT) || 1200, 60e3), async (req, res) => {
   const m = findMatch(req.params.id);
   if (!m || m.status === "draft") return res.status(404).json({ error: "not_found" });
   if (m.status !== "on_sale") return res.status(409).json({ error: "sales_closed" });
@@ -481,7 +482,7 @@ function orderView(o) {
 }
 
 app.get("/order/:id/:key", (req, res) => res.sendFile(path.join(__dirname, "public", "order.html")));
-app.get("/api/orders/:id/:key", limiter("order-view", 240, 60e3), async (req, res) => {
+app.get("/api/orders/:id/:key", limiter("order-view", 60, 60e3, req => req.params.id), async (req, res) => {
   const o = orderByKey(req.params.id, req.params.key);
   if (!o) return res.status(404).json({ error: "not_found" });
   // вернулись с оплаты раньше callback: спрашиваем Tarlan сами, не чаще раза в 5 секунд
@@ -492,7 +493,7 @@ app.get("/api/orders/:id/:key", limiter("order-view", 240, 60e3), async (req, re
   }
   res.json(orderView(o));
 });
-app.get("/api/orders/:id/:key/tickets.pdf", limiter("pdf", 60, 60e3), async (req, res) => {
+app.get("/api/orders/:id/:key/tickets.pdf", limiter("pdf", 300, 60e3), async (req, res) => {
   const o = orderByKey(req.params.id, req.params.key);
   if (!o || o.status !== "paid") return res.status(404).json({ error: "not_found" });
   sendPdf(res, await ticketsPdf(o, o.tickets), `FC-Semey-${o.id}.pdf`);
@@ -644,7 +645,7 @@ function ticketView({ o, t: tk, m }) {
   };
 }
 app.get("/t/:code", (req, res) => res.sendFile(path.join(__dirname, "public", "ticket.html")));
-app.get("/api/tickets/:code", limiter("ticket", 120, 60e3), (req, res) => {
+app.get("/api/tickets/:code", limiter("ticket", 60, 60e3, req => req.params.code), (req, res) => {
   const x = ticketOf(req.params.code);
   if (!x) return res.status(404).json({ error: "not_found" });
   const m = qrMatrix(qrText(publicBase(req), x.t.code));
@@ -657,7 +658,7 @@ app.get("/api/tickets/:code/qr.png", async (req, res) => {
   res.set("Content-Type", "image/png");
   res.send(png);
 });
-app.get("/api/tickets/:code/ticket.pdf", limiter("pdf", 60, 60e3), async (req, res) => {
+app.get("/api/tickets/:code/ticket.pdf", limiter("pdf", 300, 60e3), async (req, res) => {
   const x = ticketOf(req.params.code);
   if (!x || x.o.status !== "paid") return res.status(404).json({ error: "not_found" });
   sendPdf(res, await ticketsPdf(x.o, [x.t]), `FC-Semey-${T.pretty(x.t.code)}.pdf`);
@@ -936,11 +937,16 @@ const labelOrder = o => {
     seatsText: [...o.seats.map(s => `${s.sector}·${s.row}·${s.seat}`), ...(o.vip || []).map(v => (v.whole ? `${v.box} целиком` : `${v.box}·места ${v.seats.join(",")}`))].join(", "),
     ticketsTotal: (o.tickets || []).length, ticketsUsed: (o.tickets || []).filter(tk => tk.usedAt).length };
 };
+// список постранично (новые сверху): на распродаже заказов тысячи, CSV выгружает всё
 admin.get("/orders", (req, res) => {
   const mid = typeof req.query.matchId === "string" ? req.query.matchId : null;
-  const list = state.orders.filter(o => !mid || o.matchId === mid).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 500);
+  const size = Math.min(500, Math.max(1, Number(req.query.size) || 100));
+  const all = state.orders.filter(o => !mid || o.matchId === mid).sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+  const pages = Math.max(1, Math.ceil(all.length / size));
+  const page = Math.min(pages, Math.max(1, Number(req.query.page) || 1));
   const titles = Object.fromEntries(state.matches.map(m => [m.id, m.title]));
-  res.json({ orders: list.map(o => ({ ...labelOrder(o), matchTitle: titles[o.matchId] || "" })) });
+  const list = all.slice((page - 1) * size, page * size);
+  res.json({ orders: list.map(o => ({ ...labelOrder(o), matchTitle: titles[o.matchId] || "" })), total: all.length, page, pages, size });
 });
 
 admin.post("/orders/:id/cancel", async (req, res) => {

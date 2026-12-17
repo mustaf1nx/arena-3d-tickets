@@ -443,9 +443,13 @@
           catch (e) { toast(errText(e), true); }
         } }, "Сбросить") : null)));
   }
+  // страница списка заказов запоминается, пока выбран тот же матч
+  let ordersView = { matchId: null, page: 1 };
   function ordersTab() {
+    if (ordersView.matchId !== current) ordersView = { matchId: current, page: 1 };
     const box = h("div", { class: "card" }, h("h3", {}, "Заказы"), h("p", { class: "hint" }, "Загрузка…"));
-    api(`/api/admin/orders?matchId=${encodeURIComponent(current)}`).then(({ orders }) => {
+    api(`/api/admin/orders?matchId=${encodeURIComponent(current)}&page=${ordersView.page}`).then(({ orders, total, page, pages }) => {
+      ordersView.page = page;
       box.replaceChildren(h("h3", {}, "Заказы"),
         h("div", { class: "tools" }, h("a", { class: "btn sm", href: `/api/admin/orders.csv?matchId=${encodeURIComponent(current)}`, style: "text-decoration:none" }, "Скачать CSV")));
       if (!orders.length) { box.append(h("p", { class: "hint" }, "Заказов пока нет")); return; }
@@ -494,6 +498,12 @@
           h("td", {}, ticketCell(o)), h("td", {}, acts)));
       }
       box.append(h("table", {}, h("thead", {}, h("tr", {}, ...["Заказ", "Время", "Покупатель", "Контакты", "Места", "Сумма", "Статус и оплата", "Билеты", ""].map(x => h("th", {}, x)))), body));
+      if (pages > 1) {
+        const prev = h("button", { class: "btn sm", onclick: () => { ordersView.page = page - 1; render(); } }, "‹ Назад");
+        const next = h("button", { class: "btn sm", onclick: () => { ordersView.page = page + 1; render(); } }, "Дальше ›");
+        prev.disabled = page <= 1; next.disabled = page >= pages;
+        box.append(h("div", { class: "tools" }, prev, h("span", { class: "hint" }, ` страница ${page} из ${pages} · всего заказов: ${total} `), next));
+      }
     }).catch(e => { if (e.message !== "unauthorized") box.replaceChildren(h("p", { class: "hint" }, "Не удалось загрузить заказы")); });
     return box;
   }
