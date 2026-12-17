@@ -104,16 +104,16 @@
   }
   verdict.addEventListener("click", hideVerdict);
 
-  function addHistory(result, t, code) {
+  function addHistory(result, t, code, offline) {
     const [cls] = RESULTS[result] || RESULTS.error;
-    history.unshift({ cls, result, label: t ? t.label : "", who: t ? t.holder : "", code, at: new Date() });
+    history.unshift({ cls, result, off: !!offline, label: t ? t.label : "", who: t ? t.holder : "", code, at: new Date() });
     history.length = Math.min(history.length, 6);
     const box = $("history");
     box.replaceChildren();
     if (!history.length) { box.append(make("div", "h-empty", "Наведите камеру на QR-код билета")); return; }
     for (const h of history) {
       const row = make("div", "h-item " + h.cls);
-      row.append(make("span", "r", SHORT[h.result] || h.result), make("span", "l", h.label || h.code || "—"), make("span", "tm", time(h.at)));
+      row.append(make("span", "r", (SHORT[h.result] || h.result) + (h.off ? " · офлайн" : "")), make("span", "l", h.label || h.code || "—"), make("span", "tm", time(h.at)));
       box.append(row);
     }
   }
@@ -125,7 +125,7 @@
     if (result === "used" && t && t.usedAt) lines.push(`Вход был в ${time(t.usedAt)}${t.usedBy ? ", " + t.usedBy : ""}${t.usedStaff ? " (" + t.usedStaff + ")" : ""}`);
     if (result === "wrong_match" && t && t.match) lines.push(`Билет на: ${t.match.title}, ${when(t.match.startsAt)}`);
     if (note) lines.push(note);
-    const sub = result === "ok" ? "Пропустите зрителя на место" : lines.join(" · ");
+    const sub = result === "ok" ? ["Пропустите зрителя на место", note].filter(Boolean).join(" · ") : lines.join(" · ");
     const who = t ? [t.holder, t.orderId].filter(Boolean).join(" · ") : "";
     const hint = result === "ok" ? "Закроется само" : "Нажмите, чтобы закрыть";
     paint(cls, title, sub, who, t, hint);
@@ -145,6 +145,105 @@
     $("vTiles").replaceChildren();
   }
 
+  // ---------- офлайн: список билетов матча на телефоне и очередь проходов, которые уйдут на сервер ----------
+  const newId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
+  const packKey = id => "fc_pack_" + id;
+  function loadPack(id) { try { return JSON.parse(localStorage.getItem(packKey(id)) || "null"); } catch (_) { return null; } }
+  function pendingList() { try { return JSON.parse(localStorage.getItem("fc_pending") || "[]"); } catch (_) { return []; } }
+  function savePending(list) { localStorage.setItem("fc_pending", JSON.stringify(list)); updatePackInfo(); }
+  function queuePending(item) { const l = pendingList(); l.push(item); savePending(l); }
+  // список, скачанный до того, как прошли билеты офлайн, не должен вернуть их в «действует»
+  function savePack(id, pack) {
+    for (const p of pendingList()) {
+      if (p.matchId !== id) continue;
+      const t = pack.tickets.find(x => x.c === p.code);
+      if (t && t.s === "valid") { t.s = "used"; t.u = p.at; t.b = p.gate; }
+    }
+    localStorage.setItem(packKey(id), JSON.stringify(pack));
+  }
+  function placeFromLabel(label) {
+    let m = /^Сектор (\S+) · ряд (\d+) · место (\d+)$/.exec(label || "");
+    if (m) return { kind: "seat", sector: m[1], row: +m[2], seat: +m[3] };
+    m = /^(VIP \d) · место (\d+)$/.exec(label || "");
+    if (m) return { kind: "vip", box: m[1], seat: +m[2] };
+    m = /^(VIP \d) · ложа целиком · гость (\d+) из (\d+)$/.exec(label || "");
+    if (m) return { kind: "vip", box: m[1], guest: +m[2], of: +m[3] };
+    return { kind: "other" };
+  }
+  const NO_NET = "Нет связи: проверено по списку на телефоне. Сверим с сервером, когда появится интернет";
+
+  function offlineCheck(code) {
+    const mid = $("match").value, pack = loadPack(mid);
+    const gate = $("gate").value.trim() || "вход";
+    if (!pack) { show("error", null, "Нет связи, и список на телефоне не скачан. Введите код, когда появится интернет"); return; }
+    const t = pack.tickets.find(x => x.c === code);
+    if (!t) { show("invalid", null, "Билета нет в списке на телефоне. Если он куплен недавно, обновите список, когда будет связь"); return; }
+    const view = { label: t.l, place: placeFromLabel(t.l), usedAt: t.u, usedBy: t.b, holder: "", orderId: "" };
+    if (t.s === "cancelled") { show("cancelled", view, NO_NET); return; }
+    if (t.s === "used") { show("used", view, NO_NET); return; }
+    const at = new Date().toISOString();
+    t.s = "used"; t.u = at; t.b = gate;
+    localStorage.setItem(packKey(mid), JSON.stringify(pack));
+    queuePending({ id: newId(), code, at, gate, matchId: mid, label: t.l });
+    passed++; $("count").textContent = `Прошло: ${passed}`;
+    show("ok", view, NO_NET);
+  }
+
+  let syncing = false;
+  async function syncPending() {
+    if (syncing || navigator.onLine === false) return;
+    const all = pendingList();
+    if (!all.length) return;
+    const mid = all[0].matchId;
+    const items = all.filter(x => x.matchId === mid).slice(0, 200);
+    syncing = true;
+    try {
+      const r = await api("/api/staff/sync", { matchId: mid, scans: items.map(({ id, code, at, gate }) => ({ id, code, at, gate })) });
+      const ids = new Set(items.map(x => x.id));
+      savePending(pendingList().filter(x => !ids.has(x.id)));
+      const conflicts = r.results.filter(x => x.result === "used" && ids.has(x.id));
+      for (const c of conflicts) {
+        const it = items.find(x => x.id === c.id);
+        if (it) addHistory("used", { label: it.label, place: placeFromLabel(it.label), usedAt: c.usedAt, usedBy: c.usedBy }, it.code, true);
+      }
+      if (conflicts.length) $("packInfo").textContent = `Синхронизировано. Повторных проходов без связи: ${conflicts.length}. Они отмечены в списке проверок`;
+      else updatePackInfo();
+    } catch (e) {
+      if (e.status === 401) showLogin("Сессия закончилась. Проходы сохранены на телефоне: войдите снова, и они уйдут на сервер");
+    } finally {
+      syncing = false;
+    }
+  }
+
+  function updatePackInfo() {
+    const mid = $("match") ? $("match").value : "";
+    const pack = mid ? loadPack(mid) : null;
+    const pend = pendingList().length;
+    const info = pack ? `Список для входа без интернета: ${pack.tickets.length} билетов, скачан в ${time(pack.savedAt)}` : "Список для входа без интернета не скачан: скачайте его, пока есть связь";
+    $("packInfo").textContent = info + (pend ? ` · ждут отправки проходов: ${pend}` : "");
+  }
+
+  async function downloadPack() {
+    const mid = $("match").value;
+    if (!mid) return;
+    $("packInfo").textContent = "Скачиваем список…";
+    try {
+      const r = await api(`/api/staff/packs/${encodeURIComponent(mid)}`);
+      savePack(mid, { matchId: mid, savedAt: new Date().toISOString(), tickets: r.tickets.map(t => ({ c: t.c, l: t.l, s: t.s, u: t.u, b: t.b })) });
+    } catch (e) {
+      if (e.status === 401) { showLogin("Сессия закончилась, войдите снова"); return; }
+      $("packInfo").textContent = "Не удалось скачать список. Попробуем позже";
+      return;
+    }
+    updatePackInfo();
+  }
+  function maybeDownloadPack() {
+    const mid = $("match").value;
+    const p = mid ? loadPack(mid) : null;
+    if (navigator.onLine !== false && (!p || Date.now() - Date.parse(p.savedAt) > 30 * 60e3)) downloadPack();
+    else updatePackInfo();
+  }
+
   async function check(raw) {
     if (busy) return;
     const code = extract(raw);
@@ -153,12 +252,15 @@
     localStorage.setItem("fc_gate", $("gate").value.trim());
     showWait();
     try {
+      if (navigator.onLine === false) throw new TypeError("offline");
       const r = await api("/api/staff/checkin", { code, matchId: $("match").value, gate: $("gate").value.trim() });
       if (r.result === "ok") { passed++; $("count").textContent = `Прошло: ${passed}`; }
       show(r.result, r.ticket, r.result === "invalid" ? "Проверьте код или попросите гостя открыть билет" : "", code);
     } catch (e) {
       if (e.status === 401) { clearTimeout(hideTimer); verdict.className = "hidden"; return showLogin("Сессия закончилась, войдите снова"); }
-      show("error", null, e.status === 429 ? "Слишком много проверок подряд, подождите минуту" : "Нет связи или сервер занят. Повторите проверку", code);
+      // сети нет или она оборвалась: проверяем по списку на телефоне
+      if (e instanceof TypeError) { offlineCheck(code); return; }
+      show("error", null, e.status === 429 ? "Слишком много проверок подряд, подождите минуту" : "Сервер занят. Повторите проверку", code);
     } finally {
       busy = false;
     }
@@ -287,7 +389,13 @@
     $("scanBox").classList.remove("hidden");
     $("gate").value = localStorage.getItem("fc_gate") || "";
     await loadMatches();
+    maybeDownloadPack();
+    syncPending();
   }
+  $("match").addEventListener("change", maybeDownloadPack);
+  $("packBtn").addEventListener("click", downloadPack);
+  setInterval(() => { if (!document.hidden) syncPending(); }, 10e3);
+  window.addEventListener("online", () => { syncPending(); maybeDownloadPack(); });
 
   $("loginBtn").addEventListener("click", async () => {
     $("loginMsg").textContent = "";

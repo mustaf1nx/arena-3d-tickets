@@ -78,6 +78,7 @@
       title: m.title, home: m.home, away: m.away, venue: m.venue, startsAt: m.startsAt, status: m.status,
       demoFill: m.demoFill, maxSeatsPerOrder: m.maxSeatsPerOrder, closed: new Set(m.closedSectors),
       awayLogo: m.awayLogo || null, cubeImage: m.cubeImage || null, cubeInfo: m.cubeInfo !== false,
+      queue: { enabled: !!(m.queue && m.queue.enabled), perMinute: m.queue ? m.queue.perMinute : 60 },
       tiers: m.tiers.map(t => ({ ...t })), sectorPrices: { ...m.sectorPrices },
       vip: JSON.parse(JSON.stringify(m.vip || {})),
       activities: JSON.parse(JSON.stringify(m.activities || [])),
@@ -86,7 +87,7 @@
   const payload = () => ({
     title: draft.title, home: draft.home, away: draft.away, venue: draft.venue, startsAt: draft.startsAt, status: draft.status,
     demoFill: draft.demoFill, maxSeatsPerOrder: draft.maxSeatsPerOrder, closedSectors: [...draft.closed],
-    awayLogo: draft.awayLogo, cubeImage: draft.cubeImage, cubeInfo: draft.cubeInfo,
+    awayLogo: draft.awayLogo, cubeImage: draft.cubeImage, cubeInfo: draft.cubeInfo, queue: draft.queue,
     tiers: draft.tiers, sectorPrices: draft.sectorPrices, vip: draft.vip, activities: draft.activities,
   });
   function markDirty() {
@@ -194,6 +195,13 @@
         sel.value = draft.status; return bound(sel, v => (draft.status = v));
       })(), "Черновик не виден на сайте. «Продажа закрыта» — матч виден, но купить нельзя."),
       field("Максимум мест в одном заказе", bound(h("input", { type: "number", min: 1, max: 20, value: draft.maxSeatsPerOrder }), v => (draft.maxSeatsPerOrder = Number(v)))),
+      field("Очередь ожидания на старте продажи", (() => {
+        const on = h("input", { type: "checkbox", checked: draft.queue.enabled });
+        const rate = h("input", { type: "number", min: 1, max: 600, value: draft.queue.perMinute, style: "width:110px" });
+        on.addEventListener("change", () => { draft.queue.enabled = on.checked; markDirty(); });
+        rate.addEventListener("input", () => { draft.queue.perMinute = Number(rate.value); markDirty(); });
+        return h("div", { class: "line" }, on, h("span", {}, " включить · пускать в минуту: "), rate);
+      })(), "Пока включено, покупатель видит свой номер в очереди и оформляет заказ только когда его пустят. Включайте за несколько минут до старта продажи, а выключите, когда продажа пойдёт спокойно."),
       field("Демо-заполнение, %", bound(h("input", { type: "number", min: 0, max: 80, step: 5, value: Math.round(draft.demoFill * 100) }), v => (draft.demoFill = Number(v) / 100)),
         "Условно «проданные» места для показа трибун с публикой. Они реально недоступны для покупки. Для боевых продаж поставьте 0.")));
     return h("div", {}, info, designCard());
@@ -463,11 +471,25 @@
           try { const r = await api(`/api/admin/orders/${o.id}/check-payment`, { method: "POST", body: "{}" }); toast(`Tarlan: ${r.tarlan ? r.tarlan.code : "платёж не найден"}`); await loadMatches(); renderList(); render(); }
           catch (e) { toast(errText(e), true); }
         } }, "Проверить в Tarlan"));
+        if (o.status === "cancelled" && o.paidAt && !o.refund) acts.append(h("button", { class: "btn sm", onclick: async () => {
+          const amount = prompt(`Сумма возврата, ₸ (не больше ${o.total}):`, String(o.total));
+          if (amount === null) return;
+          const note = prompt("Как вернули (например: карта, кабинет Tarlan, дата):", "") || "";
+          try { await api(`/api/admin/orders/${o.id}/refund`, { method: "POST", body: JSON.stringify({ amount: Number(amount), note }) }); toast("Возврат отмечен"); render(); }
+          catch (e) { toast(errText(e), true); }
+        } }, "Отметить возврат"));
+        if (!o.erasedAt) acts.append(h("button", { class: "btn sm danger", onclick: async () => {
+          if (!confirm(`Стереть ФИО, телефон и почту по заказу ${o.id}? Билеты и суммы останутся.`)) return;
+          try { await api(`/api/admin/orders/${o.id}/erase`, { method: "POST", body: "{}" }); toast("Данные покупателя стёрты"); render(); }
+          catch (e) { toast(errText(e), true); }
+        } }, "Стереть данные"));
         const d = o.delivery;
         body.append(h("tr", { class: ["cancelled", "failed", "expired"].includes(o.status) ? "off" : "" },
           h("td", {}, h("b", {}, o.id)), h("td", {}, fmtDT(o.createdAt)), h("td", {}, o.name), h("td", {}, o.phone, o.email ? h("div", { class: "hint" }, o.email) : null),
           h("td", {}, o.seatsText), h("td", {}, money(o.total)),
           h("td", {}, h("span", { class: "chip " + o.status }, o.statusText), payInfo, p.problem ? h("div", { class: "hint", style: "color:#ff8a8a" }, p.problem) : null,
+            o.refund ? h("div", { class: "hint" }, `возврат ${money(o.refund.amount)}${o.refund.note ? " · " + o.refund.note : ""}`) : null,
+            o.erasedAt ? h("div", { class: "hint" }, "данные покупателя стёрты") : null,
             d ? h("div", { class: "hint" }, `Почта: ${DELIV[d.email] || d.email} · SMS: ${DELIV[d.sms] || d.sms || "—"}`) : null),
           h("td", {}, ticketCell(o)), h("td", {}, acts)));
       }

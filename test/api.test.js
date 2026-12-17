@@ -23,7 +23,7 @@ async function call(method, url, body, opts = {}) {
 test.before(async () => {
   fs.rmSync(DATA, { force: true });
   proc = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {
-    env: { ...process.env, PORT: String(PORT), DATA_FILE: DATA, MEDIA_DIR: MEDIA, ORDER_RATE_LIMIT: "1000", ADMIN_PASSWORD: "pw-for-tests", STAFF_PASSWORD: "staff-pw-tests", SESSION_SECRET: "test-secret", DATABASE_URL: "", SMTP_URL: "" },
+    env: { ...process.env, PORT: String(PORT), DATA_FILE: DATA, MEDIA_DIR: MEDIA, ORDER_RATE_LIMIT: "1000", ADMIN_PASSWORD: "pw-for-tests", STAFF_PASSWORD: "staff-pw-tests", STAFF_SHARED_ENABLED: "1", ALLOW_TEST_PAYMENTS: "1", SESSION_SECRET: "test-secret", DATABASE_URL: "", SMTP_URL: "" },
     stdio: "ignore",
   });
   for (let i = 0; i < 50; i++) {
@@ -35,14 +35,23 @@ test.before(async () => {
 test.after(() => { proc.kill(); fs.rmSync(DATA, { force: true }); fs.rmSync(MEDIA, { recursive: true, force: true }); });
 
 let matchId, freeSeat;
+const POW = require("../public/pow.js");
 const BUYER = { name: "Иван Петров", phone: "+7 777 123 45 67", email: "buyer@example.com", consent: true };
-const order = (seats, extra = {}) => call("POST", `/api/matches/${matchId}/orders`, { seats, ...BUYER, ...extra }, { cookie: false });
+// у каждого заказа свой телефон и почта: лимит броней на покупателя не мешает тестам
+let buyerSeq = 0;
+const freshBuyer = () => { const n = ++buyerSeq; return { ...BUYER, phone: `+7 706 ${String(100 + n).padStart(3, "0")} ${String(n % 100).padStart(2, "0")} ${String((n * 7) % 100).padStart(2, "0")}`, email: `b${n}.${process.pid}@example.com` }; };
+// вызов перед заказом: решаем задачу так же, как браузер
+async function solved() {
+  const r = await call("GET", "/api/challenge", null, { cookie: false });
+  return { id: r.json.id, nonce: POW.solve(r.json.prefix, r.json.bits) };
+}
+const order = async (seats, extra = {}) => call("POST", `/api/matches/${matchId}/orders`, { seats, ...freshBuyer(), pow: await solved(), ...extra }, { cookie: false });
 // ссылки из ответа: /pay/test/ID/TOKEN и /order/ID/KEY
 const payPath = r => new URL(r.json.payUrl).pathname.replace("/pay/test/", "/api/pay/test/");
 const orderPath = r => new URL(r.json.orderUrl).pathname.replace("/order/", "/api/orders/");
 // покупка целиком: заказ → тестовая оплата → заказ с билетами
 async function buy(seats, extra = {}, vip) {
-  const r = vip ? await call("POST", `/api/matches/${matchId}/orders`, { seats, vip, ...BUYER, ...extra }, { cookie: false }) : await order(seats, extra);
+  const r = vip ? await call("POST", `/api/matches/${matchId}/orders`, { seats, vip, ...freshBuyer(), pow: await solved(), ...extra }, { cookie: false }) : await order(seats, extra);
   assert.equal(r.status, 201, JSON.stringify(r.json));
   const paid = await call("POST", payPath(r), { result: "success" }, { cookie: false });
   assert.equal(paid.json.status, "paid");
@@ -242,7 +251,7 @@ test("картинка куба и логотип соперника у матч
   assert.equal((await call("PUT", `/api/admin/matches/${matchId}`, { cubeImage: null })).status, 200);
 });
 
-const orderVip = (vip, seats = []) => call("POST", `/api/matches/${matchId}/orders`, { seats, vip, ...BUYER }, { cookie: false });
+const orderVip = async (vip, seats = []) => call("POST", `/api/matches/${matchId}/orders`, { seats, vip, ...freshBuyer(), pow: await solved() }, { cookie: false });
 const vipState = async () => (await call("GET", `/api/matches/${matchId}/state`, null, { cookie: false })).json.vip;
 
 test("VIP: по умолчанию ложи 2–4 открыты (9, 15, 15 мест), VIP 1 не продаётся", async () => {
@@ -730,7 +739,7 @@ test("бронь истекла: место купил другой — опла
   const port = PORT + 100, base = `http://127.0.0.1:${port}`, data = DATA + ".hold.json";
   fs.rmSync(data, { force: true });
   const p = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {
-    env: { ...process.env, PORT: String(port), DATA_FILE: data, MEDIA_DIR: MEDIA + "-hold", ORDER_RATE_LIMIT: "1000", ADMIN_PASSWORD: "x-admin-pw", SESSION_SECRET: "s", DATABASE_URL: "", SMTP_URL: "", PAYMENT_HOLD_SEC: "1", SWEEP_MS: "200" },
+    env: { ...process.env, PORT: String(port), DATA_FILE: data, MEDIA_DIR: MEDIA + "-hold", ORDER_RATE_LIMIT: "1000", ADMIN_PASSWORD: "x-admin-pw", SESSION_SECRET: "s", DATABASE_URL: "", SMTP_URL: "", ALLOW_TEST_PAYMENTS: "1", PAYMENT_HOLD_SEC: "1", SWEEP_MS: "200" },
     stdio: "ignore",
   });
   try {
@@ -739,7 +748,7 @@ test("бронь истекла: место купил другой — опла
     const mid = (await j("GET", "/api/matches")).json.matches[0].id;
     const sold = new Set((await j("GET", `/api/matches/${mid}/state`)).json.sold);
     const [s1, s2] = require("../lib/logic").SEATS.filter(s => !s.flag && !sold.has(s.i)).slice(0, 2).map(s => s.i);
-    const make = seat => j("POST", `/api/matches/${mid}/orders`, { seats: [seat], ...BUYER });
+    const make = async seat => { const ch = await j("GET", "/api/challenge"); return j("POST", `/api/matches/${mid}/orders`, { seats: [seat], ...freshBuyer(), pow: { id: ch.json.id, nonce: POW.solve(ch.json.prefix, ch.json.bits) } }); };
     const pay = r => j("POST", new URL(r.json.payUrl).pathname.replace("/pay/test/", "/api/pay/test/"), { result: "success" });
     const view = r => j("GET", new URL(r.json.orderUrl).pathname.replace("/order/", "/api/orders/"));
 

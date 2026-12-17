@@ -13,6 +13,11 @@ const SMS = require("./lib/sms");
 const PAY = require("./lib/payments");
 const PDF = require("./lib/ticket-pdf");
 const STAFF = require("./lib/staff");
+const ANTI = require("./lib/antibot");
+const QUEUE = require("./lib/queue");
+const OFF = require("./lib/offline");
+const POOL = require("./lib/pdf-pool");
+const RET = require("./lib/retention");
 const { qrText, qrMatrix } = require("./lib/qr-art");
 const QRCode = require("qrcode");
 
@@ -73,7 +78,9 @@ const findMatch = id => state.matches.find(m => m.id === id);
 const mediaUrl = id => (id ? "/media/" + id : null);
 const publicBase = req => (process.env.PUBLIC_URL ? process.env.PUBLIC_URL.replace(/\/+$/, "") : `${req.protocol}://${req.get("host")}`);
 const publicInfo = m => ({ id: m.id, title: m.title, home: m.home, away: m.away, venue: m.venue, startsAt: m.startsAt, status: m.status,
-  awayLogo: mediaUrl(m.awayLogo), cubeImage: mediaUrl(m.cubeImage), cubeInfo: m.cubeInfo !== false });
+  awayLogo: mediaUrl(m.awayLogo), cubeImage: mediaUrl(m.cubeImage), cubeInfo: m.cubeInfo !== false,
+  queue: { enabled: !!(m.queue && m.queue.enabled), perMinute: m.queue ? m.queue.perMinute : 0 },
+  salesOpen: m.status === "on_sale" && PAY.configured() });
 
 function soldUnion(m) {
   const set = new Set(realSold(m.id));
@@ -145,6 +152,14 @@ function limiter(name, max, windowMs) {
   };
 }
 setInterval(() => { const now = Date.now(); for (const [k, arr] of hits) { if (!arr.some(t => now - t < 3600e3)) hits.delete(k); } }, 600e3).unref();
+// лимит заказов на одну сессию покупателя: не больше 6 в минуту
+const sessHits = new Map();
+function sessionAllow(sessHash, now = Date.now()) {
+  const arr = (sessHits.get(sessHash) || []).filter(t => now - t < 60e3);
+  if (arr.length >= 6) return false;
+  arr.push(now); sessHits.set(sessHash, arr);
+  return true;
+}
 
 // ---------- приложение ----------
 const app = express();
@@ -180,7 +195,7 @@ app.get("/healthz", (req, res) => res.json({ ok: true, store: store.mode() }));
 // ---------- публичное API ----------
 app.get("/api/matches", (req, res) => {
   const list = state.matches.filter(m => m.status !== "draft").sort((a, b) => a.startsAt.localeCompare(b.startsAt)).map(publicInfo);
-  res.json({ matches: list, paymentMode: PAY.mode(), holdMinutes: Math.max(1, Math.round(HOLD_MS / 60e3)) });
+  res.json({ matches: list, paymentMode: PAY.mode(), paymentReady: PAY.configured(), holdMinutes: Math.max(1, Math.round(HOLD_MS / 60e3)) });
 });
 
 app.get("/api/matches/:id/state", (req, res) => {
@@ -226,10 +241,26 @@ app.get("/api/matches/:id/activities", (req, res) => {
   res.json({ activities: m.activities || [], kinds: ACT.KINDS });
 });
 
+// вызов перед заказом: браузер решает одну задачу (около секунды), бот тратит на это вычисления на каждый заказ
+app.get("/api/challenge", limiter("challenge", 120, 60e3), (req, res) => {
+  ANTI.ensureSession(req, res);
+  res.json(ANTI.newChallenge(16));
+});
+
+// очередь ожидания: пустит ли нас уже, а если нет — где мы в очереди
+app.get("/api/matches/:id/queue", limiter("queue", 240, 60e3), (req, res) => {
+  const m = findMatch(req.params.id);
+  if (!m || m.status === "draft") return res.status(404).json({ error: "not_found" });
+  if (!(m.queue && m.queue.enabled)) return res.json({ enabled: false, admitted: true });
+  const sess = ANTI.ensureSession(req, res);
+  res.json({ enabled: true, perMinute: m.queue.perMinute, ...QUEUE.status(m.id, sess) });
+});
+
 const PHONE_RE = /^\+?\d[\d\s()-]{9,19}$/;
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 
-app.post("/api/matches/:id/orders", limiter("order", Number(process.env.ORDER_RATE_LIMIT) || 20, 60e3), async (req, res) => {
+// лимит по IP щадящий: за одним мобильным IP может сидеть много честных покупателей. Основной лимит — по сессии.
+app.post("/api/matches/:id/orders", limiter("order", Number(process.env.ORDER_RATE_LIMIT) || 300, 60e3), async (req, res) => {
   const m = findMatch(req.params.id);
   if (!m || m.status === "draft") return res.status(404).json({ error: "not_found" });
   if (m.status !== "on_sale") return res.status(409).json({ error: "sales_closed" });
@@ -243,6 +274,12 @@ app.post("/api/matches/:id/orders", limiter("order", Number(process.env.ORDER_RA
   if (!email || email.length > 120 || !EMAIL_RE.test(email)) return res.status(400).json({ error: "bad_email" });
   if (b.consent !== true) return res.status(400).json({ error: "consent_required" });
   if (!PAY.configured()) return res.status(503).json({ error: "payment_unavailable" });
+  const sessHash = ANTI.ensureSession(req, res);
+  const nowMs = Date.now();
+  if (typeof b.website === "string" && b.website.trim()) return res.status(400).json({ error: "bad_request" });   // скрытое поле: люди его не заполняют, боты — да
+  if (!ANTI.checkPow(b.pow && b.pow.id, b.pow && b.pow.nonce, nowMs)) return res.status(403).json({ error: "bad_challenge" });
+  if (!sessionAllow(sessHash, nowMs)) return res.status(429).json({ error: "too_many_requests" });
+  if (m.queue && m.queue.enabled && !QUEUE.isAdmitted(m.id, sessHash, nowMs)) return res.status(403).json({ error: "queue_required" });
   const ids = Array.isArray(b.seats) ? b.seats : [];
   const vipReq = Array.isArray(b.vip) ? b.vip : [];
   if (!ids.every(i => Number.isInteger(i) && i >= 0 && i < L.SEATS.length) || new Set(ids).size !== ids.length || vipReq.length > L.VIP_NAMES.length)
@@ -271,6 +308,9 @@ app.post("/api/matches/:id/orders", limiter("order", Number(process.env.ORDER_RA
   }
   if (ids.length + vipItems.length < 1 || ids.length + vipSeatCount > m.maxSeatsPerOrder || wholeCount > 2)
     return res.status(400).json({ error: "bad_seats" });
+  const wantSeats = ids.length + vipItems.filter(v => !v.whole).reduce((a, v) => a + v.seats.length, 0);
+  const limitErr = ANTI.buyerLimitError({ orders: state.orders, matchId: m.id, sessHash, phone, email, seats: wantSeats, now: nowMs });
+  if (limitErr) return res.status(429).json({ error: limitErr });
 
   const closed = new Set(m.closedSectors), sold = soldUnion(m);
   const taken = [], closedSeats = [], vipTaken = [];
@@ -292,7 +332,7 @@ app.post("/api/matches/:id/orders", limiter("order", Number(process.env.ORDER_RA
   const order = {
     id: "FC-" + crypto.randomBytes(4).toString("hex").toUpperCase(),
     matchId: m.id, seats, vip: vipItems, total,
-    name, phone, email, status: "pending", createdAt: now.toISOString(), consentAt: now.toISOString(),
+    name, phone, email, sessHash, status: "pending", createdAt: now.toISOString(), consentAt: now.toISOString(),
     accessKey: crypto.randomBytes(16).toString("hex"), base, tickets: [],
     payment: { provider: PAY.mode(), status: "new", token: crypto.randomBytes(12).toString("hex"), expiresAt: new Date(now.getTime() + HOLD_MS).toISOString() },
   };
@@ -523,32 +563,65 @@ app.post("/api/pay/test/:id/:token", limiter("testpay", 30, 60e3), async (req, r
 // ---------- билеты: выдача, ссылки, вход ----------
 const tierOf = sec => (L.SECTORS[sec] ? L.SECTORS[sec].tier : "upper");
 const ticketBase = o => process.env.PUBLIC_URL ? process.env.PUBLIC_URL.replace(/\/+$/, "") : (o.base || "");
+// PDF считается в фоновом потоке (lib/pdf-pool.js); маршрут и входы подготавливаем здесь, потому что поток получает только данные
 function ticketsPdf(o, tickets) {
   const m = findMatch(o.matchId) || { title: "Матч", startsAt: o.createdAt, venue: "" };
-  return PDF.renderTickets(tickets.map(tk => ({ code: tk.code, label: tk.label, place: T.placeOf(tk) })), {
-    match: m, visit: state.visit, base: ticketBase(o), order: { id: o.id, name: o.name },
-    routeFor: (v, label) => VIS.routeFor(v, label, tierOf), entrancesFor: VIS.entrancesFor, tierOf, vipSector: VIS.VIP_SECTOR,
+  const v = state.visit;
+  const prepared = tickets.map(tk => {
+    const place = T.placeOf(tk);
+    const sector = place.kind === "seat" ? place.sector : (VIS.VIP_SECTOR[place.box] || "*");
+    return {
+      code: tk.code, label: tk.label, place,
+      route: VIS.routeFor(v, tk.label, tierOf),
+      entrances: VIS.entrancesFor(v, sector).map(e => e.name),
+      tier: place.kind === "seat" ? tierOf(place.sector) : "upper",
+    };
   });
+  return POOL.render(prepared, { match: m, visit: v, base: ticketBase(o), order: { id: o.id, name: o.name } });
 }
 function sendPdf(res, buf, filename) {
   res.set({ "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${filename}"`, "Cache-Control": "private, no-store" });
   res.send(buf);
 }
 // после оплаты: письмо с PDF и SMS со ссылкой на заказ. Ошибки не мешают покупке: билеты всегда есть на странице заказа.
+// Повторы: если письмо или SMS не ушли, пробуем ещё через 1, 5 и 30 минут (проверяет фоновый цикл).
+const RETRY_MS = [60e3, 5 * 60e3, 30 * 60e3];
+const DONE = new Set(["sent", "logged", "skipped"]);
+const inDelivery = new Set();
 async function deliverTickets(order) {
-  const m = findMatch(order.matchId);
-  const base = ticketBase(order), link = orderUrl(order);
-  const delivery = { email: "failed", sms: "failed", at: new Date().toISOString() };
+  if (inDelivery.has(order.id) || order.erasedAt) return order.delivery || null;
+  inDelivery.add(order.id);
   try {
-    const pdf = MAIL.enabled() ? await ticketsPdf(order, order.tickets) : null;
-    delivery.email = await MAIL.sendTickets({ to: order.email, order, match: m, tickets: order.tickets, base, orderUrl: link, pdf, qrText, pretty: T.pretty });
-  } catch (err) { console.error(`письмо по ${order.id} не отправлено:`, err.message); }
-  try {
-    delivery.sms = await SMS.send(order.phone, SMS.ticketsText({ orderId: order.id, title: m ? m.title : "", link }));
-  } catch (err) { console.error(`SMS по ${order.id} не отправлено:`, err.message); }
-  order.delivery = delivery;
-  try { await store.save(state); } catch (err) { console.error("save delivery:", err.message); }
-  return delivery;
+    const m = findMatch(order.matchId);
+    const base = ticketBase(order), link = orderUrl(order);
+    const prev = order.delivery || {};
+    const delivery = { email: prev.email || "pending", sms: prev.sms || "pending", attempts: (prev.attempts || 0) + 1, at: new Date().toISOString(), nextTry: null };
+    if (!DONE.has(delivery.email)) {
+      try {
+        const pdf = MAIL.enabled() ? await ticketsPdf(order, order.tickets) : null;
+        delivery.email = await MAIL.sendTickets({ to: order.email, order, match: m, tickets: order.tickets, base, orderUrl: link, pdf, qrText, pretty: T.pretty });
+      } catch (err) { delivery.email = "failed"; console.error(`письмо по ${order.id} не отправлено:`, err.message); }
+    }
+    if (!DONE.has(delivery.sms)) {
+      try {
+        delivery.sms = await SMS.send(order.phone, SMS.ticketsText({ orderId: order.id, title: m ? m.title : "", link }));
+      } catch (err) { delivery.sms = "failed"; console.error(`SMS по ${order.id} не отправлено:`, err.message); }
+    }
+    const failed = !DONE.has(delivery.email) || !DONE.has(delivery.sms);
+    if (failed && delivery.attempts <= RETRY_MS.length) delivery.nextTry = new Date(Date.now() + RETRY_MS[delivery.attempts - 1]).toISOString();
+    order.delivery = delivery;
+    try { await store.save(state); } catch (err) { console.error("save delivery:", err.message); }
+    return delivery;
+  } finally {
+    inDelivery.delete(order.id);
+  }
+}
+function retryDeliveries(now = Date.now()) {
+  for (const o of state.orders) {
+    if (o.status === "paid" && o.delivery && o.delivery.nextTry && Date.parse(o.delivery.nextTry) <= now && !o.erasedAt) {
+      deliverTickets(o).catch(err => console.error("повтор отправки:", err.message));
+    }
+  }
 }
 function ticketOf(code) {
   const c = T.verify(code, TICKET_SECRET);
@@ -613,20 +686,39 @@ function requireStaff(req, res, next) {
   if (!req.staff) return res.status(401).json({ error: "unauthorized" });
   next();
 }
+// перебор пароля: после 8 ошибок за 15 минут логин блокируется на 15 минут (даже с разных адресов)
+const loginFails = new Map();   // ключ логина -> { n, first, lockUntil }
+const LOGIN_LOCK = { max: 8, windowMs: 15 * 60e3, lockMs: 15 * 60e3 };
+function loginLocked(key, now = Date.now()) {
+  const f = loginFails.get(key);
+  return !!f && f.lockUntil > now;
+}
+function loginFailed(key, now = Date.now()) {
+  let f = loginFails.get(key);
+  if (!f || now - f.first > LOGIN_LOCK.windowMs) f = { n: 0, first: now, lockUntil: 0 };
+  f.n++;
+  if (f.n >= LOGIN_LOCK.max) f.lockUntil = now + LOGIN_LOCK.lockMs;
+  loginFails.set(key, f);
+}
+// общий пароль без логина — только если явно включён STAFF_SHARED_ENABLED=1 (по умолчанию выключен)
+const SHARED_ON = process.env.STAFF_SHARED_ENABLED === "1" && !!STAFF_PASSWORD;
 app.post("/api/staff/login", limiter("staff-login", 15, 10 * 60e3), async (req, res) => {
   const b = req.body || {};
   const login = typeof b.login === "string" ? b.login.trim().toLowerCase() : "";
+  const key = login || "shared";
+  if (loginLocked(key)) return res.status(429).json({ error: "locked" });
   let vid = null;
   if (login) {
     const v = state.validators.find(x => x.login === login && x.active);
-    if (!v || !STAFF.checkPassword(v, b.password)) return res.status(401).json({ error: "bad_password" });
+    if (!v || !STAFF.checkPassword(v, b.password)) { loginFailed(key); return res.status(401).json({ error: "bad_password" }); }
     vid = v.id; v.lastLoginAt = new Date().toISOString();
     store.save(state).catch(err => console.error("save login:", err.message));
   } else {
-    if (!STAFF_PASSWORD && !state.validators.length) return res.status(503).json({ error: "staff_disabled" });
-    if (!sameSecret(b.password, STAFF_PASSWORD)) return res.status(401).json({ error: "bad_password" });
+    if (!SHARED_ON) return res.status(401).json({ error: "bad_password" });
+    if (!sameSecret(b.password, STAFF_PASSWORD)) { loginFailed(key); return res.status(401).json({ error: "bad_password" }); }
     vid = "shared";
   }
+  loginFails.delete(key);
   const secure = req.secure ? "; Secure" : "";
   res.set("Set-Cookie", `fc_staff=${encodeURIComponent(makeStaffToken(vid))}; HttpOnly; SameSite=Strict; Path=/api/staff; Max-Age=50400${secure}`);
   res.json({ ok: true });
@@ -646,9 +738,10 @@ let scanSaveTimer = null;
 function logScan(entry) {
   state.scans.push(entry);
   if (state.scans.length > SCAN_LOG_MAX) state.scans.splice(0, state.scans.length - SCAN_LOG_MAX);
+  store.appendScan(entry).catch(err => console.error("журнал не записан:", err.message));   // в базе каждая проверка — отдельная строка
 }
-function saveScansSoon() {
-  if (scanSaveTimer) return;
+function saveScansSoon() {   // в файловом режиме журнал пишется вместе с состоянием
+  if (store.mode() !== "file" || scanSaveTimer) return;
   scanSaveTimer = setTimeout(() => { scanSaveTimer = null; store.save(state).catch(err => console.error("save scans:", err.message)); }, 5000);
 }
 app.post("/api/staff/checkin", requireStaff, limiter("checkin", 600, 60e3), async (req, res) => {
@@ -664,9 +757,57 @@ app.post("/api/staff/checkin", requireStaff, limiter("checkin", 600, 60e3), asyn
   if (x.t.matchId !== match.id) return reply("wrong_match");
   if (x.t.usedAt) return reply("used");
   x.t.usedAt = entry.at; x.t.usedBy = gate || "вход"; x.t.usedStaff = req.staff.name;
-  logScan({ ...entry, result: "ok" });
-  if (!await persist(res, null, () => { x.t.usedAt = null; x.t.usedBy = null; x.t.usedStaff = null; state.scans.pop(); })) return;
+  if (!await persist(res, null, () => { x.t.usedAt = null; x.t.usedBy = null; x.t.usedStaff = null; })) return;
+  logScan({ ...entry, result: "ok" }); saveScansSoon();
   res.json({ result: "ok", ticket: ticketView(x) });
+});
+
+// ---------- офлайн-проверка: список билетов для телефона валидатора и приём проходов без связи ----------
+const offlineDone = new Map();   // id прохода -> результат; уже принятые проходы не записываем повторно
+const OFFLINE_KEEP = 20000;
+app.get("/api/staff/packs/:matchId", requireStaff, limiter("pack", 30, 60e3), (req, res) => {
+  const m = findMatch(req.params.matchId);
+  if (!m || m.status === "draft") return res.status(404).json({ error: "not_found" });
+  res.json(OFF.buildPack(state.orders, m.id, Date.now()));
+});
+app.post("/api/staff/sync", requireStaff, limiter("sync", 60, 60e3), async (req, res) => {
+  const b = req.body || {};
+  const match = findMatch(typeof b.matchId === "string" ? b.matchId : "");
+  if (!match || match.status === "draft") return res.status(400).json({ error: "bad_match" });
+  const list = Array.isArray(b.scans) ? b.scans.slice(0, 500) : [];
+  const now = Date.now(), out = [], marked = [], logs = [], batch = new Set();
+  for (const s of list) {
+    const oid = s && typeof s.id === "string" && /^[A-Za-z0-9-]{8,64}$/.test(s.id) ? s.id : null;
+    if (!oid) { out.push({ id: null, result: "bad" }); continue; }
+    if (offlineDone.has(oid)) { out.push({ id: oid, result: offlineDone.get(oid), again: true }); continue; }
+    if (batch.has(oid)) { out.push({ id: oid, result: "duplicate" }); continue; }
+    batch.add(oid);
+    const at = OFF.clampAt(s.at, now);
+    const gate = typeof s.gate === "string" ? s.gate.trim().slice(0, 30) : "";
+    const x = ticketOf(typeof s.code === "string" ? s.code : "");
+    const entry = { at, matchId: match.id, gate: gate || "вход", staff: req.staff.name, code: x ? x.t.code : null, label: x ? x.t.label : null, offline: true, oid };
+    let result;
+    if (!x) result = "invalid";
+    else if (x.o.status !== "paid") result = "cancelled";
+    else if (x.t.matchId !== match.id) result = "wrong_match";
+    else if (x.t.usedAt) result = "used";
+    else {
+      x.t.usedAt = at; x.t.usedBy = entry.gate; x.t.usedStaff = req.staff.name;
+      marked.push(x.t); result = "ok";
+    }
+    logs.push({ ...entry, result });
+    out.push({ id: oid, result, usedAt: x && x.t.usedAt || null, usedBy: x && x.t.usedBy || null, usedStaff: x && x.t.usedStaff || null, label: x ? x.t.label : null });
+  }
+  if (marked.length || logs.length) {
+    if (!await persist(res, null, () => { for (const t of marked) { t.usedAt = null; t.usedBy = null; t.usedStaff = null; } })) return;
+  }
+  for (const l of logs) {
+    logScan(l);
+    offlineDone.set(l.oid, l.result);
+  }
+  while (offlineDone.size > OFFLINE_KEEP) offlineDone.delete(offlineDone.keys().next().value);
+  saveScansSoon();
+  res.json({ results: out, serverTime: new Date().toISOString() });
 });
 
 const MIMES = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" };
@@ -812,6 +953,30 @@ admin.post("/orders/:id/cancel", async (req, res) => {
   if (!await persist(res, null, () => { o.status = prev; delete o.cancelledAt; })) return;
   res.json(labelOrder(o));
 });
+// возврат: деньги возвращаем в кабинете платёжной системы, здесь только отмечаем сумму и причину для учёта
+admin.post("/orders/:id/refund", async (req, res) => {
+  const o = state.orders.find(x => x.id === req.params.id);
+  if (!o) return res.status(404).json({ error: "not_found" });
+  if (o.status !== "cancelled" || !o.paidAt) return res.status(409).json({ error: "not_refundable" });
+  const b = req.body || {};
+  const amount = Number(b.amount);
+  if (!Number.isInteger(amount) || amount <= 0 || amount > o.total) return res.status(400).json({ error: "validation", details: ["Сумма возврата: целое число не больше суммы заказа"] });
+  const note = typeof b.note === "string" ? b.note.trim().slice(0, 200) : "";
+  const prev = o.refund;
+  o.refund = { amount, note, at: new Date().toISOString() };
+  if (!await persist(res, null, () => { o.refund = prev; })) return;
+  res.json(labelOrder(o));
+});
+// стереть ФИО, телефон и почту покупателя по его запросу (билеты и учёт остаются)
+admin.post("/orders/:id/erase", async (req, res) => {
+  const o = state.orders.find(x => x.id === req.params.id);
+  if (!o) return res.status(404).json({ error: "not_found" });
+  if (o.erasedAt) return res.status(409).json({ error: "already_erased" });
+  const prev = { name: o.name, phone: o.phone, email: o.email };
+  RET.erase(o);
+  if (!await persist(res, null, () => Object.assign(o, prev, { erasedAt: undefined }))) return;
+  res.json(labelOrder(o));
+});
 admin.post("/orders/:id/resend", limiter("resend", 30, 60e3), async (req, res) => {
   const o = state.orders.find(x => x.id === req.params.id);
   if (!o) return res.status(404).json({ error: "not_found" });
@@ -829,7 +994,7 @@ admin.post("/orders/:id/check-payment", async (req, res) => {
 });
 
 // ---------- валидаторы и журнал проверок ----------
-admin.get("/validators", (req, res) => res.json({ validators: state.validators.map(STAFF.publicValidator), sharedPassword: !!STAFF_PASSWORD }));
+admin.get("/validators", (req, res) => res.json({ validators: state.validators.map(STAFF.publicValidator), sharedPassword: SHARED_ON }));
 admin.post("/validators", async (req, res) => {
   const { errors, name, login } = STAFF.cleanValidator(req.body || {}, state.validators);
   if (errors.length) return res.status(400).json({ error: "validation", details: errors });
@@ -1001,6 +1166,7 @@ async function main() {
     if (!o.accessKey) { o.accessKey = crypto.randomBytes(16).toString("hex"); migrated = true; }
   }
   for (const m of state.matches) {
+    if (!m.queue) { m.queue = { enabled: false, perMinute: 60 }; migrated = true; }
     if (m.awayLogo === undefined) m.awayLogo = null;
     if (m.cubeImage === undefined) m.cubeImage = null;
     if (m.cubeInfo === undefined) m.cubeInfo = true;
@@ -1014,8 +1180,18 @@ async function main() {
   setInterval(() => {
     if (sweeping) return;
     sweeping = true;
-    sweepPending().catch(err => console.error("sweep:", err.message)).finally(() => { sweeping = false; });
+    sweepPending().then(() => retryDeliveries()).catch(err => console.error("sweep:", err.message)).finally(() => { sweeping = false; });
   }, Number(process.env.SWEEP_MS) || 20e3).unref();
+  // очередь ожидания: раз в секунду пускаем следующих
+  setInterval(() => QUEUE.tick(state.matches, Date.now()), 1000).unref();
+  // персональные данные: раз в час стираем ФИО, телефон и почту после RETENTION_DAYS дней после матча
+  const RETENTION_DAYS = Number(process.env.RETENTION_DAYS) || 180;
+  const eraseOld = () => {
+    const n = RET.sweep(state.orders, findMatch, RETENTION_DAYS, Date.now());
+    if (n) { rebuildIndex(); store.save(state).catch(err => console.error("erase:", err.message)); console.log(`стёрты персональные данные: заказов ${n}`); }
+  };
+  eraseOld();
+  setInterval(eraseOld, 3600e3).unref();
   app.listen(PORT, () => console.log(`FC Semey Tickets: http://localhost:${PORT} (хранилище: ${store.mode()}, оплата: ${PAY.mode()})`));
 }
 main().catch(err => { console.error(err); process.exit(1); });

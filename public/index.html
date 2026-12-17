@@ -144,6 +144,12 @@
   .modal .consent input { width: 18px; height: 18px; flex: none; margin: 1px 0 0; accent-color: #f0c179; }
   .modal .consent a { color: #87cee6; }
   .modal .paynote { font-size: 12px; opacity: .7; margin-top: 10px; line-height: 1.5; }
+  .queue { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(6,9,26,.94); }
+  .queue.hidden { display: none; }
+  .queue .qbox { max-width: 440px; width: 100%; text-align: center; background: #131a3f; border: 1px solid rgba(135,206,230,.3); border-radius: 18px; padding: 26px 24px; }
+  .queue h2 { margin: 0 0 8px; font-size: 22px; }
+  .queue .muted { font-size: 14px; opacity: .8; line-height: 1.5; margin: 8px 0; }
+  .queue .qnum { margin: 16px 0 4px; } .queue .qnum span { display: block; font-size: 56px; font-weight: 800; color: #f0c179; line-height: 1; } .queue .qnum small { font-size: 13px; opacity: .7; }
   .toast { position: fixed; left: 50%; top: 84px; transform: translateX(-50%); z-index: 7; background: #10163a; border: 1px solid #ffd27a; color: #fff; padding: 10px 16px; border-radius: 999px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
   .toast.show { opacity: 1; }
   @media (max-width: 760px) { .event { display: none; } .info { width: auto; right: 24px; } }
@@ -252,6 +258,15 @@
   <div class="lb-c" id="lbC"></div>
 </div>
 
+<div id="queueBox" class="queue hidden" role="dialog" aria-live="polite">
+  <div class="qbox">
+    <h2>Вы в очереди</h2>
+    <p class="muted">Пускаем покупателей по порядку, чтобы сайт не падал и билеты доставались честно.</p>
+    <div class="qnum"><span id="qPos">–</span><small>ваш номер</small></div>
+    <p class="muted">Перед вами: <b id="qAhead">–</b> · пускаем по <b id="qRate">–</b> в минуту</p>
+    <p class="muted">Не закрывайте страницу: место сохраняется, пока она открыта. Как только подойдёт очередь, схема мест откроется сама.</p>
+  </div>
+</div>
 <div class="modal hidden" id="modal"><div class="box" id="modalBody"></div></div>
 <div class="toast" id="toast"></div>
 
@@ -269,6 +284,7 @@
 <script src="layout-data.js"></script>
 <script src="boards.js"></script>
 <script src="quality.js"></script>
+<script src="pow.js"></script>
 <script src="people.js"></script>
 <script src="mascot.js"></script>
 <script type="module">
@@ -1828,7 +1844,7 @@ function renderCart() {
   $("cartTotal").textContent = fmt(items.reduce((acc, s) => acc + priceOf(s), 0) + vip.reduce((acc, v) => acc + v.price, 0));
   const empty = lines.length === 0;
   $("cartEmpty").style.display = empty ? "block" : "none";
-  $("checkout").disabled = empty || MATCH.status !== "on_sale";
+  $("checkout").disabled = empty || MATCH.status !== "on_sale" || MATCH.salesOpen === false;
 }
 function refreshAll() {
   rebuildCrowd();
@@ -1868,6 +1884,22 @@ $("nL").addEventListener("click", () => moveSeat("L"));
 $("nR").addEventListener("click", () => moveSeat("R"));
 $("nF").addEventListener("click", () => moveSeat("F"));
 $("nB").addEventListener("click", () => moveSeat("B"));
+// очередь ожидания: показываем номер, пока сервер не пустит; если очередь выключена или мы уже пущены — ничего не показываем
+let queueTimer = 0;
+async function runQueue() {
+  clearTimeout(queueTimer);
+  const tick = async () => {
+    let s = null;
+    try { s = await api(`/api/matches/${MATCH.id}/queue`); } catch (_) { /* связь пропала: попробуем позже */ }
+    if (!s || !s.enabled || s.admitted) { $("queueBox").classList.add("hidden"); return; }
+    $("queueBox").classList.remove("hidden");
+    $("qPos").textContent = s.position || "–";
+    $("qAhead").textContent = s.ahead;
+    $("qRate").textContent = s.perMinute;
+    queueTimer = setTimeout(tick, 3000);
+  };
+  await tick();
+}
 function toast(msg) {
   const t = $("toast");
   t.textContent = msg; t.classList.add("show");
@@ -1882,7 +1914,10 @@ const ORDER_ERRORS = {
   not_available: "Часть мест недоступна, они убраны из корзины", too_many_requests: "Слишком много попыток, подождите минуту",
   storage_unavailable: "Сервис временно недоступен, повторите чуть позже",
   vip_mode: "Эта ложа теперь продаётся иначе, проверьте выбор", bad_vip: "Не удалось разобрать выбор в VIP-ложе", bad_seats: "Проверьте выбранные места (не больше лимита)",
-  consent_required: "Нужно согласие на обработку персональных данных", payment_unavailable: "Платёжная система сейчас недоступна, попробуйте через пару минут",
+  consent_required: "Нужно согласие на обработку персональных данных", payment_unavailable: "Продажа временно недоступна: оплата ещё подключается",
+  too_many_holds: "У вас уже есть неоплаченные брони. Оплатите их или дождитесь, пока они снимутся (до 15 минут)",
+  buyer_limit: "На один телефон можно купить не больше 12 мест на матч", bad_challenge: "Не удалось подтвердить заказ. Нажмите «Перейти к оплате» ещё раз",
+  queue_required: "Сначала дождитесь своей очереди, это займёт немного времени", bad_request: "Не удалось оформить заказ. Обновите страницу",
 };
 function openCheckout() {
   const items = [...selected].map(id => byId.get(id));
@@ -1897,7 +1932,8 @@ function openCheckout() {
       <label for="fname">Фамилия и имя</label><input id="fname" autocomplete="name" maxlength="80">
       <label for="fphone">Телефон</label><input id="fphone" type="tel" placeholder="+7 777 000 00 00" autocomplete="tel" maxlength="24">
       <label for="femail">E-mail: сюда придут билеты</label><input id="femail" type="email" autocomplete="email" maxlength="120">
-      <label class="consent"><input type="checkbox" id="fconsent"><span>Согласен(на) на <a href="/privacy" target="_blank" rel="noopener">обработку персональных данных</a></span></label>
+      <input id="fwebsite" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
+      <label class="consent"><input type="checkbox" id="fconsent"><span>Согласен(на) на <a href="/privacy" target="_blank" rel="noopener">обработку персональных данных</a> и условия <a href="/offer" target="_blank" rel="noopener">публичной оферты</a></span></label>
       <div class="summary">${list}<br><b>Итого: ${fmt(total)}</b></div>
       <div class="paynote">Места забронируем на ${HOLD_MIN} минут, пока идёт оплата. После оплаты билеты (PDF с QR-кодами) появятся на сайте, придут на почту и ссылкой в SMS.${PAY_MODE === "test" ? " Сейчас тестовый режим: деньги не списываются." : ""}</div>
       <div class="err" id="ferr"></div>
@@ -1918,9 +1954,12 @@ function openCheckout() {
     $("fpay").disabled = true;
     $("fpay").textContent = "Переходим к оплате…";
     try {
+      // перед заказом — короткая вычислительная задача (защита от ботов); скрытое поле website заполняют только боты
+      const ch = await api("/api/challenge");
+      const nonce = window.FCPow.solve(ch.prefix, ch.bits);
       const res = await api(`/api/matches/${MATCH.id}/orders`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ seats: items.map(s => s.i), vip: vip.map(v => (v.whole ? { box: v.box, whole: true } : { box: v.box, seats: v.seats })), name, phone, email, consent: true }),
+        body: JSON.stringify({ seats: items.map(s => s.i), vip: vip.map(v => (v.whole ? { box: v.box, whole: true } : { box: v.box, seats: v.seats })), name, phone, email, consent: true, website: $("fwebsite").value, pow: { id: ch.id, nonce } }),
       });
       selected.clear(); vipSel.clear();
       location.href = res.payUrl;
@@ -1928,6 +1967,7 @@ function openCheckout() {
       $("fpay").disabled = false;
       $("fpay").textContent = `Перейти к оплате · ${fmt(total)}`;
       $("ferr").textContent = ORDER_ERRORS[err.message] || "Не удалось оформить заказ";
+      if (err.message === "queue_required") runQueue();
       if (err.status === 409) { await syncState(); if (selected.size === 0 && vipSel.size === 0) closeModal(); else openCheckout(); }
     }
   };
@@ -1943,8 +1983,9 @@ function renderHeader() {
   $("venueName").textContent = `${fmtDate(MATCH.startsAt)} · ${MATCH.venue}`;
   document.title = `${MATCH.title} — ${CONFIG.brand}`;
   const b = $("salesBanner");
-  b.textContent = MATCH.status === "on_sale" ? "" : "Продажа на этот матч приостановлена";
-  b.classList.toggle("hidden", MATCH.status === "on_sale");
+  const closedText = MATCH.status !== "on_sale" ? "Продажа на этот матч приостановлена" : MATCH.salesOpen === false ? "Продажа временно недоступна: оплата ещё подключается" : "";
+  b.textContent = closedText;
+  b.classList.toggle("hidden", !closedText);
 }
 (function initMatchSelect() {
   const sel = $("matchSelect");
@@ -2017,6 +2058,7 @@ renderHeader();
 setUi();
 refreshAll();
 await splashTick(95);
+if (MATCH.queue && MATCH.queue.enabled) runQueue();
 requestAnimationFrame(animate);
 {
   const q = new URLSearchParams(location.search), vipName = q.get("vip"), sectorName = q.get("sector");
