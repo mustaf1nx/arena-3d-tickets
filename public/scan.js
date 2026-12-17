@@ -4,7 +4,7 @@
   const time = iso => new Date(iso).toLocaleTimeString("ru-RU", { timeZone: "Asia/Almaty", hour: "2-digit", minute: "2-digit" });
   const when = iso => new Date(iso).toLocaleString("ru-RU", { timeZone: "Asia/Almaty", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const video = $("video"), canvas = $("canvas"), ctx = canvas.getContext("2d", { willReadFrequently: true });
-  let stream = null, raf = 0, passed = 0, lastCode = "", lastAt = 0, busy = false;
+  let stream = null, passed = 0, lastCode = "", lastAt = 0, busy = false;
 
   async function api(url, body) {
     const r = await fetch(url, body
@@ -172,39 +172,91 @@
     check(code);
   }
 
-  function loop() {
-    if (!stream) return;
-    if (video.readyState >= video.HAVE_ENOUGH_DATA && window.jsQR) {
-      const k = Math.min(1, 720 / video.videoWidth);
-      canvas.width = Math.round(video.videoWidth * k); canvas.height = Math.round(video.videoHeight * k);
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const found = jsQR(img.data, canvas.width, canvas.height, { inversionAttempts: "dontInvert" });
-      if (found && found.data) onDecoded(found.data);
-    }
-    raf = requestAnimationFrame(loop);
+  // Батарея: камера и декодер — самая тяжёлая часть. Поэтому:
+  // - кадры разбираем ~9 раз в секунду, а не 60;
+  // - берём кадр меньшего размера и камеру просим 15 кадров в секунду;
+  // - там, где есть встроенный распознаватель QR (Chrome на Android), он читает кадр сам, без нашего декодера;
+  // - камера выключается сама, когда страница свёрнута или две минуты нет ни одного кода;
+  // - пока камера работает, экран не гаснет (Wake Lock), иначе камера оборвётся на середине смены.
+  const SCAN_EVERY_MS = 110, IDLE_OFF_MS = 120e3, FRAME_W = 640;
+  let detector = null, loopTimer = 0, lastSeen = 0, wake = null;
+  if ("BarcodeDetector" in window) {
+    try { detector = new BarcodeDetector({ formats: ["qr_code"] }); } catch (_) { detector = null; }
   }
 
-  async function toggleCamera() {
-    if (stream) {
-      stream.getTracks().forEach(t => t.stop());
-      stream = null; cancelAnimationFrame(raf);
-      video.classList.add("hidden"); video.srcObject = null;
-      $("camBtn").textContent = "Включить камеру";
-      return;
+  async function decodeFrame() {
+    if (detector) {
+      const found = await detector.detect(video);
+      return found.length ? found[0].rawValue : null;
     }
+    if (!window.jsQR) return null;
+    const k = Math.min(1, FRAME_W / video.videoWidth);
+    canvas.width = Math.round(video.videoWidth * k); canvas.height = Math.round(video.videoHeight * k);
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const found = jsQR(img.data, canvas.width, canvas.height, { inversionAttempts: "dontInvert" });
+    return found && found.data ? found.data : null;
+  }
+
+  async function tick() {
+    if (!stream) return;
+    if (video.readyState >= video.HAVE_ENOUGH_DATA) {
+      try {
+        const text = await decodeFrame();
+        if (text) { lastSeen = Date.now(); onDecoded(text); }
+      } catch (_) { /* кадр не разобрался: попробуем следующий */ }
+    }
+    if (!stream) return;
+    if (Date.now() - lastSeen > IDLE_OFF_MS) return stopCamera("Камера выключилась, чтобы не садить батарею. Нажмите «Включить камеру», когда будут гости");
+    loopTimer = setTimeout(tick, SCAN_EVERY_MS);
+  }
+
+  async function keepAwake(on) {
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+      if (on && "wakeLock" in navigator) wake = await navigator.wakeLock.request("screen");
+      else if (wake) { await wake.release(); wake = null; }
+    } catch (_) { wake = null; }
+  }
+
+  function stopCamera(note) {
+    clearTimeout(loopTimer);
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null;
+    video.classList.add("hidden"); video.srcObject = null;
+    $("camBtn").textContent = "Включить камеру";
+    $("camNote").textContent = note || "";
+    keepAwake(false);
+  }
+
+  async function startCamera() {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" }, width: { ideal: FRAME_W }, height: { ideal: 480 }, frameRate: { ideal: 15, max: 15 } },
+        audio: false,
+      });
     } catch (_) {
-      show("error", null, "Камера недоступна: разрешите доступ в браузере или введите код вручную");
+      $("camNote").textContent = "Камера недоступна: разрешите доступ в браузере или введите код вручную";
       return;
     }
     video.srcObject = stream;
     video.classList.remove("hidden");
     await video.play().catch(() => {});
     $("camBtn").textContent = "Выключить камеру";
-    loop();
+    $("camNote").textContent = "";
+    lastSeen = Date.now();
+    keepAwake(true);
+    tick();
   }
+
+  function toggleCamera() {
+    if (stream) return stopCamera("");
+    return startCamera();
+  }
+
+  // свернули страницу или заблокировали телефон — камера выключается сразу, без этого она держит батарею
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && stream) stopCamera("Камера выключилась: страница была свёрнута. Включите её снова");
+  });
 
   async function loadMatches() {
     const me = await api("/api/staff/me");
@@ -252,7 +304,7 @@
   $("password").addEventListener("keydown", e => { if (e.key === "Enter") $("loginBtn").click(); });
   $("login").addEventListener("keydown", e => { if (e.key === "Enter") $("password").focus(); });
   $("logoutBtn").addEventListener("click", async () => {
-    if (stream) toggleCamera();
+    if (stream) stopCamera("");
     await api("/api/staff/logout", {}).catch(() => {});
     passed = 0; $("count").textContent = "";
     showLogin("Вы вышли");
