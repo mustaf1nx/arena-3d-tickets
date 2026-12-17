@@ -712,3 +712,56 @@ test("валидаторы: отключённый сразу теряет до�
   assert.equal(guide.status, 200);
   assert.match(guide.text, /Инструкция для валидатора/);
 });
+test("проверка перед списанием (confirm_url): бронь своя — можно, оплачен или нет заказа — нельзя", async () => {
+  const conf = id => call("GET", `/api/payments/tarlan/confirm?type=in&project_reference_id=${id}`, null, { cookie: false });
+  const r = await order(await freshSeats(1));
+  const ok = await conf(r.json.orderId);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(Object.keys(ok.json).sort(), ["id", "is_payble", "message", "status"]);
+  assert.equal(ok.json.is_payble, true);
+  assert.equal(ok.json.id, r.json.orderId);
+  assert.equal((await conf("FC-00000000")).json.is_payble, false);
+  const b = await buy(await freshSeats(1));
+  assert.equal((await conf(b.orderId)).json.is_payble, false, "второй раз оплатить нельзя");
+});
+
+// отдельный сервер с бронью на 1 секунду: что будет, если человек заплатил после конца брони
+test("бронь истекла: место купил другой — оплата отклоняется до списания; место свободно — оплата проходит", async () => {
+  const port = PORT + 100, base = `http://127.0.0.1:${port}`, data = DATA + ".hold.json";
+  fs.rmSync(data, { force: true });
+  const p = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {
+    env: { ...process.env, PORT: String(port), DATA_FILE: data, MEDIA_DIR: MEDIA + "-hold", ORDER_RATE_LIMIT: "1000", ADMIN_PASSWORD: "x-admin-pw", SESSION_SECRET: "s", DATABASE_URL: "", SMTP_URL: "", PAYMENT_HOLD_SEC: "1", SWEEP_MS: "200" },
+    stdio: "ignore",
+  });
+  try {
+    for (let i = 0; i < 50; i++) { try { if ((await fetch(base + "/healthz")).ok) break; } catch (_) { /* ждём */ } await new Promise(r => setTimeout(r, 100)); }
+    const j = async (method, url, body) => { const r = await fetch(base + url, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, json: await r.json() }; };
+    const mid = (await j("GET", "/api/matches")).json.matches[0].id;
+    const sold = new Set((await j("GET", `/api/matches/${mid}/state`)).json.sold);
+    const [s1, s2] = require("../lib/logic").SEATS.filter(s => !s.flag && !sold.has(s.i)).slice(0, 2).map(s => s.i);
+    const make = seat => j("POST", `/api/matches/${mid}/orders`, { seats: [seat], ...BUYER });
+    const pay = r => j("POST", new URL(r.json.payUrl).pathname.replace("/pay/test/", "/api/pay/test/"), { result: "success" });
+    const view = r => j("GET", new URL(r.json.orderUrl).pathname.replace("/order/", "/api/orders/"));
+
+    const slow = await make(s1);
+    await new Promise(r => setTimeout(r, 1600));
+    assert.equal((await view(slow)).json.status, "expired");
+    assert.ok(!(await j("GET", `/api/matches/${mid}/state`)).json.sold.includes(s1), "после конца брони место снова в продаже");
+    const fast = await make(s1);
+    assert.equal(fast.status, 201, "другой покупатель забирает место");
+    const late = await pay(slow);
+    assert.equal(late.json.declined, "seats_taken", "опоздавшая оплата отклонена до списания денег");
+    assert.equal((await view(slow)).json.status, "expired", "не «нужен возврат»: деньги не списывались");
+    assert.equal((await pay(fast)).json.status, "paid");
+
+    const lone = await make(s2);
+    await new Promise(r => setTimeout(r, 1600));
+    assert.equal((await view(lone)).json.status, "expired");
+    assert.equal((await pay(lone)).json.status, "paid", "место никто не занял: оплата после конца брони проходит");
+    assert.equal((await view(lone)).json.tickets.length, 1);
+  } finally {
+    p.kill();
+    fs.rmSync(data, { force: true });
+    fs.rmSync(MEDIA + "-hold", { recursive: true, force: true });
+  }
+});

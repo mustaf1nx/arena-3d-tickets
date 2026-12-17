@@ -29,6 +29,8 @@ if (!ADMIN_PASSWORD) console.warn("ADMIN_PASSWORD не задан: вход в �
 if (!STAFF_PASSWORD) console.warn("STAFF_PASSWORD не задан: сканер на входе отключён");
 
 const HOLD_MIN = Math.min(60, Math.max(5, Number(process.env.PAYMENT_HOLD_MIN) || 15));   // сколько минут места держатся за неоплаченным заказом
+const HOLD_MS = process.env.PAYMENT_HOLD_SEC ? Math.max(1, Number(process.env.PAYMENT_HOLD_SEC)) * 1000 : HOLD_MIN * 60e3;   // PAYMENT_HOLD_SEC — только для тестов
+const CONFIRM_HOLD_MS = 10 * 60e3;   // после «Оплатить» бронь держится, пока банк проводит платёж и 3-D Secure
 // заказ: pending (ждёт оплату, места заняты) → paid | failed | expired; paid → cancelled; оплата после потери мест → refund_needed
 const ACTIVE = new Set(["paid", "pending"]);
 let state = { matches: [], orders: [], boards: B.defaultBoards(), vipInfo: VI.defaultInfo(), visit: VIS.defaultVisit(), validators: [], scans: [] };
@@ -178,7 +180,7 @@ app.get("/healthz", (req, res) => res.json({ ok: true, store: store.mode() }));
 // ---------- публичное API ----------
 app.get("/api/matches", (req, res) => {
   const list = state.matches.filter(m => m.status !== "draft").sort((a, b) => a.startsAt.localeCompare(b.startsAt)).map(publicInfo);
-  res.json({ matches: list, paymentMode: PAY.mode(), holdMinutes: HOLD_MIN });
+  res.json({ matches: list, paymentMode: PAY.mode(), holdMinutes: Math.max(1, Math.round(HOLD_MS / 60e3)) });
 });
 
 app.get("/api/matches/:id/state", (req, res) => {
@@ -292,7 +294,7 @@ app.post("/api/matches/:id/orders", limiter("order", Number(process.env.ORDER_RA
     matchId: m.id, seats, vip: vipItems, total,
     name, phone, email, status: "pending", createdAt: now.toISOString(), consentAt: now.toISOString(),
     accessKey: crypto.randomBytes(16).toString("hex"), base, tickets: [],
-    payment: { provider: PAY.mode(), status: "new", token: crypto.randomBytes(12).toString("hex"), expiresAt: new Date(now.getTime() + HOLD_MIN * 60e3).toISOString() },
+    payment: { provider: PAY.mode(), status: "new", token: crypto.randomBytes(12).toString("hex"), expiresAt: new Date(now.getTime() + HOLD_MS).toISOString() },
   };
   // места держатся за заказом, пока идёт оплата; билеты выпускаются только после подтверждения оплаты
   state.orders.push(order);
@@ -366,6 +368,33 @@ async function applyPayment(o, p) {
   await store.save(state);
   if (paidNow) deliverTickets(o);
   return o;
+}
+
+// Проверка перед списанием (confirm_url Tarlan): деньги списываются, только если места всё ещё за этим заказом.
+// Бронь продлевается на время работы банка. Если бронь истекла, а места свободны, заказ снова занимает их.
+// Без подписи Tarlan только отвечаем, ничего не меняя.
+async function confirmOrder(o, signed) {
+  const now = Date.now(), until = t => new Date(t).getTime();
+  const timedOut = o.status === "pending" && until(o.payment.expiresAt) <= now;
+  if (o.status === "pending" && !timedOut) {
+    if (signed) {
+      o.payment.expiresAt = new Date(Math.max(until(o.payment.expiresAt), now + CONFIRM_HOLD_MS)).toISOString();
+      o.payment.confirmedAt = new Date(now).toISOString();
+      await store.save(state);
+    }
+    return { ok: true };
+  }
+  if (!["expired", "failed"].includes(o.status) && !timedOut) return { ok: false, reason: o.status === "paid" ? "already_paid" : "not_payable" };
+  const m = findMatch(o.matchId);
+  if (!signed || !m || m.status !== "on_sale") return { ok: false, reason: "hold_expired" };
+  if (seatsConflict(o)) return { ok: false, reason: "seats_taken" };
+  o.status = "pending";
+  o.payment.expiresAt = new Date(now + CONFIRM_HOLD_MS).toISOString();
+  o.payment.confirmedAt = new Date(now).toISOString();
+  o.payment.revived = true;
+  rebuildIndex();
+  await store.save(state);
+  return { ok: true };
 }
 
 // бронь без оплаты снимается по истечении времени; в боевом режиме перед этим спрашиваем статус у Tarlan
@@ -445,6 +474,19 @@ app.post("/api/payments/tarlan/callback", async (req, res) => {
   res.json({ ok: true, status: o.status });
 });
 
+const CONFIRM_TEXT = { already_paid: "Заказ уже оплачен", not_payable: "Заказ отменён", hold_expired: "Бронь истекла", seats_taken: "Места уже купили" };
+app.get("/api/payments/tarlan/confirm", async (req, res) => {
+  const q = Object.fromEntries(Object.entries(req.query).map(([k, v]) => [k, String(v)]));
+  const ref = q.project_reference_id || "";
+  const o = state.orders.find(x => x.id === ref);
+  if (!o) return res.json({ id: ref, status: "not_found", message: "Заказ не найден", is_payble: false });
+  const signed = PAY.verifyCallback(q, req.headers.authorization);
+  if (!signed && PAY.mode() === "tarlan") console.warn(`confirm ${ref}: подпись не совпала`);
+  let c;
+  try { c = await confirmOrder(o, signed); } catch (err) { console.error("confirm:", err.message); return res.status(503).json({ error: "storage_unavailable" }); }
+  res.json({ id: o.id, status: o.status, message: c.ok ? "Места за заказом, можно оплачивать" : CONFIRM_TEXT[c.reason] || c.reason, is_payble: c.ok });
+});
+
 // тестовая оплата: страница как форма Tarlan, кнопки «Оплатить» и «Отказ»; работает только без боевого Tarlan
 function testPayOrder(req) {
   if (PAY.mode() !== "test") return null;
@@ -462,7 +504,14 @@ app.post("/api/pay/test/:id/:token", limiter("testpay", 30, 60e3), async (req, r
   const o = testPayOrder(req);
   if (!o) return res.status(404).json({ error: "not_found" });
   const result = req.body && req.body.result === "success" ? "success" : "failed";
-  if (o.status !== "pending") return res.status(409).json({ error: "not_pending", status: o.status, returnUrl: orderUrl(o) });
+  // форма Tarlan может оставаться открытой и после конца брони: оплатить можно, только если места ещё свободны
+  if (o.status !== "pending" && o.status !== "expired") return res.status(409).json({ error: "not_pending", status: o.status, returnUrl: orderUrl(o) });
+  if (result === "failed" && o.status === "expired") return res.json({ status: o.status, returnUrl: orderUrl(o) });
+  if (result === "success") {
+    let c;
+    try { c = await confirmOrder(o, true); } catch (err) { console.error("test confirm:", err.message); return res.status(503).json({ error: "storage_unavailable" }); }
+    if (!c.ok) return res.json({ status: o.status, declined: c.reason, returnUrl: orderUrl(o) });
+  }
   const cb = PAY.testCallback(o, result);
   if (!PAY.verifyCallback(cb.body, cb.auth)) return res.status(500).json({ error: "signature" });
   try { await applyPayment(o, { code: cb.body.status_code, transactionId: cb.body.transaction_id, maskedPan: cb.body.masked_pan, amount: cb.body.amount, ips: cb.body.ips }); }
@@ -966,7 +1015,7 @@ async function main() {
     if (sweeping) return;
     sweeping = true;
     sweepPending().catch(err => console.error("sweep:", err.message)).finally(() => { sweeping = false; });
-  }, 20e3).unref();
+  }, Number(process.env.SWEEP_MS) || 20e3).unref();
   app.listen(PORT, () => console.log(`FC Semey Tickets: http://localhost:${PORT} (хранилище: ${store.mode()}, оплата: ${PAY.mode()})`));
 }
 main().catch(err => { console.error(err); process.exit(1); });

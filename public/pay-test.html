@@ -74,7 +74,8 @@
       const r = await fetch(api, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ result }) });
       const j = await r.json();
       if (j.status === "paid") finish(true, j.returnUrl, `${fmt(info.amount)} · заказ ${info.orderId}. Билеты ждут вас на сайте.`);
-      else finish(false, j.returnUrl || "/", j.status === "expired" ? "Время на оплату истекло, места снова в продаже." : "Деньги не списаны. Можно выбрать места заново.");
+      else if (j.declined === "seats_taken") finish(false, j.returnUrl || "/", "Пока бронь была снята, эти места купил другой зритель. Деньги не списаны: выберите другие места.");
+      else finish(false, j.returnUrl || "/", j.status === "expired" ? "Время на оплату истекло. Деньги не списаны." : "Деньги не списаны. Можно выбрать места заново.");
     } catch (_) {
       $("pay").disabled = false; $("fail").disabled = false; $("pay").textContent = `Оплатить ${fmt(info.amount)}`;
       alert("Нет связи, попробуйте ещё раз");
@@ -83,7 +84,7 @@
   fetch(api).then(r => (r.ok ? r.json() : null)).then(j => {
     if (!j) { $("desc").textContent = "Платёж не найден или уже недоступен."; return; }
     info = j;
-    if (j.status !== "pending") return finish(j.status === "paid", j.returnUrl, j.status === "paid" ? "Этот заказ уже оплачен." : "Этот платёж больше не активен.");
+    if (j.status !== "pending" && j.status !== "expired") return finish(j.status === "paid", j.returnUrl, j.status === "paid" ? "Этот заказ уже оплачен." : "Этот платёж больше не активен.");
     $("desc").textContent = `${j.description} · заказ ${j.orderId}`;
     $("amount").textContent = fmt(j.amount);
     $("pay").textContent = `Оплатить ${fmt(j.amount)}`;
@@ -91,7 +92,8 @@
     const end = new Date(j.expiresAt).getTime();
     const upd = () => {
       const s = Math.max(0, Math.round((end - Date.now()) / 1000));
-      $("timer").textContent = `Места забронированы ещё ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+      $("timer").textContent = s > 0 ? `Места забронированы ещё ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`
+        : "Бронь истекла: оплата пройдёт, только если места ещё свободны. Иначе деньги не спишутся.";
     };
     upd(); tick = setInterval(upd, 1000);
   });
