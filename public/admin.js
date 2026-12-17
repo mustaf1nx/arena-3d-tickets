@@ -451,7 +451,13 @@
     api(`/api/admin/orders?matchId=${encodeURIComponent(current)}&page=${ordersView.page}`).then(({ orders, total, page, pages }) => {
       ordersView.page = page;
       box.replaceChildren(h("h3", {}, "Заказы"),
-        h("div", { class: "tools" }, h("a", { class: "btn sm", href: `/api/admin/orders.csv?matchId=${encodeURIComponent(current)}`, style: "text-decoration:none" }, "Скачать CSV")));
+        h("div", { class: "tools" }, h("a", { class: "btn sm", href: `/api/admin/orders.csv?matchId=${encodeURIComponent(current)}`, style: "text-decoration:none" }, "Скачать CSV"),
+        h("button", { class: "btn sm", onclick: async () => {
+          const to = prompt("Куда отправить тестовое письмо?", "");
+          if (!to || !to.trim()) return;
+          try { await api("/api/admin/mail-test", { method: "POST", body: JSON.stringify({ to: to.trim() }) }); toast("Письмо отправлено: проверьте входящие и спам"); }
+          catch (e) { toast(errText(e), true); }
+        } }, "Проверить почту")));
       if (!orders.length) { box.append(h("p", { class: "hint" }, "Заказов пока нет")); return; }
       const body = h("tbody");
       const PROV = { tarlan: "Tarlan", test: "тестовая оплата", demo: "демо" };

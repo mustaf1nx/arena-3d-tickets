@@ -65,6 +65,18 @@
     for (const b of buttons) box.append(b);
   }
   function link(text, href, cls) { const a = el("a", "btn " + cls, text); a.href = href; return a; }
+  function cancelButton() {
+    const b = el("button", "btn line", "Отменить бронь");
+    b.type = "button";
+    b.onclick = async () => {
+      if (!confirm("Снять бронь? Места вернутся в продажу, оплатить этот заказ будет нельзя.")) return;
+      b.disabled = true;
+      try { const r = await fetch(api + "/cancel", { method: "POST" }); if (!r.ok && r.status !== 409) throw new Error(String(r.status)); }
+      catch (_) { b.disabled = false; return; }
+      load();
+    };
+    return b;
+  }
 
   function render(o) {
     clearInterval(timer);
@@ -93,12 +105,16 @@
       const txt = document.createElement("span");
       txt.append("Если вы уже оплатили, подождите несколько секунд: страница обновится сама. ");
       const tm = el("span", "timer"); txt.append(tm);
-      stateBox("wait", "Ждём подтверждение оплаты", txt, o.payUrl ? [link("Перейти к оплате", o.payUrl, "gold"), link("Выбрать другие места", again, "line")] : []);
+      const btns = o.payUrl ? [link("Перейти к оплате", o.payUrl, "gold"), link("Выбрать другие места", again, "line")] : [];
+      btns.push(cancelButton());
+      stateBox("wait", "Ждём подтверждение оплаты", txt, btns);
       const end = new Date(o.expiresAt).getTime();
       const upd = () => { const s = Math.max(0, Math.round((end - Date.now()) / 1000)); tm.textContent = `Места забронированы ещё ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}.`; };
       upd(); timer = setInterval(upd, 1000);
     } else if (o.status === "failed") {
       stateBox("bad", "Оплата не прошла", "Деньги не списаны, места снова в продаже. Можно выбрать места и попробовать ещё раз.", [link("Выбрать места заново", again, "gold")]);
+    } else if (o.status === "expired" && o.cancelledByBuyer) {
+      stateBox("bad", "Бронь снята", "Деньги не списаны, места снова в продаже. Если передумаете, выберите места заново.", [link("Выбрать места заново", again, "gold")]);
     } else if (o.status === "expired") {
       stateBox("bad", "Время на оплату истекло", "Бронь снята, деньги не списаны. Выберите места заново.", [link("Выбрать места заново", again, "gold")]);
     } else if (o.status === "refund_needed") {

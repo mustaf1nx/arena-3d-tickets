@@ -416,6 +416,7 @@ async function applyPayment(o, p) {
 // Без подписи Tarlan только отвечаем, ничего не меняя.
 async function confirmOrder(o, signed) {
   const now = Date.now(), until = t => new Date(t).getTime();
+  if (o.status !== "pending" && o.payment && o.payment.cancelledByBuyer) return { ok: false, reason: "cancelled_by_buyer" };
   const timedOut = o.status === "pending" && until(o.payment.expiresAt) <= now;
   if (o.status === "pending" && !timedOut) {
     if (signed) {
@@ -469,6 +470,7 @@ function orderView(o) {
   return {
     id: o.id, status: o.status, total: o.total, createdAt: o.createdAt, paidAt: o.paidAt || null,
     expiresAt: o.payment && o.payment.expiresAt, payUrl: o.status === "pending" && o.payment ? o.payment.url : null,
+    cancelledByBuyer: !!(o.payment && o.payment.cancelledByBuyer),
     paymentMode: o.payment ? o.payment.provider : "demo", maskedPan: o.payment && o.payment.maskedPan || null,
     holder: o.name, email: maskEmail(o.email), phone: maskPhone(o.phone),
     items: [...o.seats.map(s => ({ label: `Сектор ${s.sector} · ряд ${s.row} · место ${s.seat}`, price: s.price })),
@@ -497,6 +499,18 @@ app.get("/api/orders/:id/:key/tickets.pdf", limiter("pdf", 300, 60e3), async (re
   const o = orderByKey(req.params.id, req.params.key);
   if (!o || o.status !== "paid") return res.status(404).json({ error: "not_found" });
   sendPdf(res, await ticketsPdf(o, o.tickets), `FC-Semey-${o.id}.pdf`);
+});
+
+// покупатель снимает неоплаченную бронь сам: места и лимиты освобождаются сразу, оплатить уже нельзя
+app.post("/api/orders/:id/:key/cancel", limiter("order-cancel", 10, 60e3, req => req.params.id), async (req, res) => {
+  const o = orderByKey(req.params.id, req.params.key);
+  if (!o) return res.status(404).json({ error: "not_found" });
+  if (o.status !== "pending") return res.status(409).json({ error: "not_pending", status: o.status });
+  o.status = "expired";
+  o.payment = { ...o.payment, status: "cancelled", cancelledByBuyer: true, cancelledAt: new Date().toISOString() };
+  rebuildIndex();
+  await store.save(state);
+  res.json(orderView(o));
 });
 
 // callback Tarlan Payments: подпись проверяется; без неё в боевом режиме статус перепроверяется запросом в Tarlan
@@ -600,7 +614,7 @@ async function deliverTickets(order) {
     if (!DONE.has(delivery.email)) {
       try {
         const pdf = MAIL.enabled() ? await ticketsPdf(order, order.tickets) : null;
-        delivery.email = await MAIL.sendTickets({ to: order.email, order, match: m, tickets: order.tickets, base, orderUrl: link, pdf, qrText, pretty: T.pretty });
+        delivery.email = await MAIL.sendTickets({ to: order.email, order, match: m, tickets: order.tickets, base, orderUrl: link, pdf, qrText, pretty: T.pretty, replyTo: state.visit.supportEmail || undefined });
       } catch (err) { delivery.email = "failed"; console.error(`письмо по ${order.id} не отправлено:`, err.message); }
     }
     if (!DONE.has(delivery.sms)) {
@@ -1000,6 +1014,18 @@ admin.post("/orders/:id/check-payment", async (req, res) => {
 });
 
 // ---------- валидаторы и журнал проверок ----------
+// тестовое письмо: проверка SMTP и MAIL_FROM до первой продажи; ошибка провайдера показывается как есть
+admin.post("/mail-test", limiter("mail-test", 10, 60e3), async (req, res) => {
+  const to = typeof (req.body || {}).to === "string" ? req.body.to.trim() : "";
+  if (!EMAIL_RE.test(to)) return res.status(400).json({ error: "bad_email" });
+  if (!MAIL.enabled()) return res.status(400).json({ error: "validation", details: ["SMTP_URL не задан: письма не уходят"] });
+  try {
+    await MAIL.sendTest({ to, replyTo: state.visit.supportEmail || undefined });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(502).json({ error: "send_failed", details: [String(err.message).slice(0, 300)] });
+  }
+});
 admin.get("/validators", (req, res) => res.json({ validators: state.validators.map(STAFF.publicValidator), sharedPassword: SHARED_ON }));
 admin.post("/validators", async (req, res) => {
   const { errors, name, login } = STAFF.cleanValidator(req.body || {}, state.validators);

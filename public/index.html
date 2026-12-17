@@ -264,7 +264,8 @@
     <p class="muted">Пускаем покупателей по порядку, чтобы сайт не падал и билеты доставались честно.</p>
     <div class="qnum"><span id="qPos">–</span><small>ваш номер</small></div>
     <p class="muted">Перед вами: <b id="qAhead">–</b> · пускаем по <b id="qRate">–</b> в минуту</p>
-    <p class="muted">Не закрывайте страницу: место сохраняется, пока она открыта. Как только подойдёт очередь, схема мест откроется сама.</p>
+    <p class="muted">Место сохраняется, если вы свернули страницу не дольше чем на 5 минут. Как только подойдёт очередь, схема мест откроется сама.</p>
+    <p class="muted" id="queueCookie" style="display:none;color:#f0c179"></p>
   </div>
 </div>
 <div class="modal hidden" id="modal"><div class="box" id="modalBody"></div></div>
@@ -1888,6 +1889,10 @@ $("nB").addEventListener("click", () => moveSeat("B"));
 let queueTimer = 0;
 async function runQueue() {
   clearTimeout(queueTimer);
+  if (!navigator.cookieEnabled) {
+    $("queueCookie").textContent = "В браузере отключены cookie: очередь не сможет вас запомнить. Разрешите cookie для этого сайта и обновите страницу.";
+    $("queueCookie").style.display = "";
+  }
   const tick = async () => {
     let s = null;
     try { s = await api(`/api/matches/${MATCH.id}/queue`); } catch (_) { /* связь пропала: попробуем позже */ }
@@ -1918,6 +1923,7 @@ const ORDER_ERRORS = {
   too_many_holds: "У вас уже есть неоплаченные брони. Оплатите их или дождитесь, пока они снимутся (до 15 минут)",
   buyer_limit: "На один телефон можно купить не больше 12 мест на матч", bad_challenge: "Не удалось подтвердить заказ. Нажмите «Перейти к оплате» ещё раз",
   queue_required: "Сначала дождитесь своей очереди, это займёт немного времени", bad_request: "Не удалось оформить заказ. Обновите страницу",
+  too_many_requests: "Слишком много попыток подряд. Подождите минуту и попробуйте снова",
 };
 function openCheckout() {
   const items = [...selected].map(id => byId.get(id));
@@ -1966,7 +1972,7 @@ function openCheckout() {
     } catch (err) {
       $("fpay").disabled = false;
       $("fpay").textContent = `Перейти к оплате · ${fmt(total)}`;
-      $("ferr").textContent = ORDER_ERRORS[err.message] || "Не удалось оформить заказ";
+      $("ferr").textContent = (ORDER_ERRORS[err.message] || "Не удалось оформить заказ") + (navigator.cookieEnabled ? "" : ". В браузере отключены cookie: разрешите их для этого сайта");
       if (err.message === "queue_required") runQueue();
       if (err.status === 409) { await syncState(); if (selected.size === 0 && vipSel.size === 0) closeModal(); else openCheckout(); }
     }

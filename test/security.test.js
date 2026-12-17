@@ -104,6 +104,35 @@ test("защита: с одной сессии не больше трёх нео
   assert.equal(res[3].json.error, "too_many_holds", "четвёртая бронь с той же сессии не принимается");
 });
 
+test("бронь: покупатель снимает неоплаченную бронь сам, место свободно, оплатить уже нельзя", async () => {
+  await call("PUT", `/api/admin/matches/${matchId}`, { queue: { enabled: false, perMinute: 60 } });
+  const [s] = await freshSeats(1);
+  const r = await order([s]);
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  const path = orderPath(r);
+  const wrong = await call("POST", path.replace(/[^/]+$/, "x".repeat(32)) + "/cancel", null, { cookie: false });
+  assert.equal(wrong.status, 404, "чужой ключ не снимает бронь");
+  const c = await call("POST", `${path}/cancel`, null, { cookie: false });
+  assert.equal(c.status, 200, JSON.stringify(c.json));
+  assert.equal(c.json.status, "expired");
+  assert.equal(c.json.cancelledByBuyer, true);
+  const st = (await call("GET", `/api/matches/${matchId}/state`, null, { cookie: false })).json;
+  assert.ok(!st.sold.includes(s), "место снова в продаже");
+  assert.equal((await call("POST", `${path}/cancel`, null, { cookie: false })).status, 409, "второй раз уже нельзя");
+  const paid = await call("POST", payPath(r), { result: "success" }, { cookie: false });
+  assert.equal(paid.json.declined, "cancelled_by_buyer", "после отмены оплата не проходит");
+  assert.equal((await call("GET", path, null, { cookie: false })).json.status, "expired");
+});
+
+test("почта: тестовое письмо без SMTP_URL не уходит и говорит почему", async () => {
+  const bad = await call("POST", "/api/admin/mail-test", { to: "не-адрес" });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.json.error, "bad_email");
+  const off = await call("POST", "/api/admin/mail-test", { to: "check@example.com" });
+  assert.equal(off.status, 400);
+  assert.match(off.json.details[0], /SMTP_URL/);
+});
+
 test("очередь: без допуска заказ не принимается, позиции в очереди правильные, потом пускают", async () => {
   const put = await call("PUT", `/api/admin/matches/${matchId}`, { queue: { enabled: true, perMinute: 1 } });
   assert.equal(put.status, 200);
