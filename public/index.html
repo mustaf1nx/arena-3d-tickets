@@ -1919,7 +1919,7 @@ const ORDER_ERRORS = {
   not_available: "Часть мест недоступна, они убраны из корзины", too_many_requests: "Слишком много попыток, подождите минуту",
   storage_unavailable: "Сервис временно недоступен, повторите чуть позже",
   vip_mode: "Эта ложа теперь продаётся иначе, проверьте выбор", bad_vip: "Не удалось разобрать выбор в VIP-ложе", bad_seats: "Проверьте выбранные места (не больше лимита)",
-  consent_required: "Нужно согласие на обработку персональных данных", payment_unavailable: "Продажа временно недоступна: оплата ещё подключается",
+  consent_required: "Нужно согласие на обработку персональных данных", payment_unavailable: "Оплата временно недоступна, попробуйте через пару минут",
   too_many_holds: "У вас уже есть неоплаченные брони. Оплатите их или дождитесь, пока они снимутся (до 15 минут)",
   buyer_limit: "На один телефон можно купить не больше 12 мест на матч", bad_challenge: "Не удалось подтвердить заказ. Нажмите «Перейти к оплате» ещё раз",
   queue_required: "Сначала дождитесь своей очереди, это займёт немного времени", bad_request: "Не удалось оформить заказ. Обновите страницу",
@@ -1989,7 +1989,7 @@ function renderHeader() {
   $("venueName").textContent = `${fmtDate(MATCH.startsAt)} · ${MATCH.venue}`;
   document.title = `${MATCH.title} — ${CONFIG.brand}`;
   const b = $("salesBanner");
-  const closedText = MATCH.status !== "on_sale" ? "Продажа на этот матч приостановлена" : MATCH.salesOpen === false ? "Продажа временно недоступна: оплата ещё подключается" : "";
+  const closedText = MATCH.status !== "on_sale" ? "Продажа на этот матч приостановлена" : "";
   b.textContent = closedText;
   b.classList.toggle("hidden", !closedText);
 }
