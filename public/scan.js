@@ -51,29 +51,98 @@
     error: ["warn", "ОШИБКА, ПОВТОРИТЕ"],
   };
 
-  function show(result, t, note) {
+  // Экран результата на весь экран: цвет, значок и слово видны издалека. Проход закрывается сам,
+  // остальное — по нажатию, чтобы валидатор точно увидел причину. Новая проверка заменяет экран.
+  const verdict = $("verdict");
+  const ICON = { ok: "M22 52 L42 72 L78 30", warn: "M50 20 V58 M50 74 V80", bad: "M28 28 L72 72 M72 28 L28 72" };
+  const TIMED_MS = 2200;
+  const SHORT = { ok: "прошёл", used: "повтор", wrong_match: "другой матч", cancelled: "отменён", invalid: "не найден", error: "ошибка" };
+  const history = [];
+  let hideTimer = 0;
+
+  const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+  function placeTiles(p) {
+    if (!p) return [];
+    if (p.kind === "seat") return [["СЕКТОР", p.sector], ["РЯД", p.row], ["МЕСТО", p.seat]];
+    if (p.kind === "vip") return [["ЛОЖА", p.box], p.seat ? ["МЕСТО", p.seat] : ["ГОСТЬ", `${p.guest}/${p.of}`]];
+    return [];
+  }
+
+  // длинное слово не должно вылезать за экран: уменьшаем шрифт, пока заголовок не влезет по ширине
+  function fitTitle() {
+    const el = $("vTitle");
+    el.style.fontSize = "";
+    let px = parseFloat(getComputedStyle(el).fontSize);
+    while (el.scrollWidth > el.clientWidth + 1 && px > 22) { px -= 2; el.style.fontSize = px + "px"; }
+  }
+
+  function paint(cls, title, sub, who, t, hint) {
+    clearTimeout(hideTimer);
+    verdict.className = "hidden";
+    void verdict.offsetWidth;                  // перезапуск анимации при смене результата
+    verdict.className = cls + " show" + (cls === "ok" ? " timed" : "");
+    verdict.style.setProperty("--t", TIMED_MS + "ms");
+    $("vPath").setAttribute("d", ICON[cls] || "");
+    $("vCount").textContent = `Прошло: ${passed}`;
+    $("vTime").textContent = time(new Date());
+    $("vTitle").textContent = title;
+    fitTitle();
+    $("vSub").textContent = sub || "";
+    $("vWho").textContent = who || "";
+    $("vHint").textContent = hint || "Нажмите, чтобы закрыть";
+    $("vTiles").replaceChildren(...placeTiles(t && t.place).map(([l, v]) => {
+      const d = make("div", "v-tile"); d.append(make("small", null, l), make("b", null, String(v))); return d;
+    }));
+    if (cls === "ok") hideTimer = setTimeout(hideVerdict, TIMED_MS);
+  }
+
+  function hideVerdict() {
+    if (verdict.classList.contains("wait")) return;   // пока идёт проверка, экран не прячем
+    clearTimeout(hideTimer);
+    verdict.className = "hidden";
+  }
+  verdict.addEventListener("click", hideVerdict);
+
+  function addHistory(result, t, code) {
+    const [cls] = RESULTS[result] || RESULTS.error;
+    history.unshift({ cls, result, label: t ? t.label : "", who: t ? t.holder : "", code, at: new Date() });
+    history.length = Math.min(history.length, 6);
+    const box = $("history");
+    box.replaceChildren();
+    if (!history.length) { box.append(make("div", "h-empty", "Наведите камеру на QR-код билета")); return; }
+    for (const h of history) {
+      const row = make("div", "h-item " + h.cls);
+      row.append(make("span", "r", SHORT[h.result] || h.result), make("span", "l", h.label || h.code || "—"), make("span", "tm", time(h.at)));
+      box.append(row);
+    }
+  }
+
+  function show(result, t, note, code) {
     const [cls, title] = RESULTS[result] || RESULTS.error;
     signal(cls === "ok" ? "ok" : "bad");
-    const box = $("result");
-    box.className = cls;
-    box.replaceChildren();
-    const big = document.createElement("div"); big.className = "big"; big.textContent = title;
-    box.append(big);
     const lines = [];
     if (result === "used" && t && t.usedAt) lines.push(`Вход был в ${time(t.usedAt)}${t.usedBy ? ", " + t.usedBy : ""}${t.usedStaff ? " (" + t.usedStaff + ")" : ""}`);
     if (result === "wrong_match" && t && t.match) lines.push(`Билет на: ${t.match.title}, ${when(t.match.startsAt)}`);
     if (note) lines.push(note);
-    if (t) {
-      const sub = document.createElement("div"); sub.className = "sub"; sub.textContent = t.label;
-      box.append(sub);
-      const info = document.createElement("div"); info.className = "info";
-      info.textContent = [t.holder, t.orderId].filter(Boolean).join(" · ");
-      box.append(info);
-    }
-    if (lines.length) {
-      const extra = document.createElement("div"); extra.className = "info"; extra.textContent = lines.join(" · ");
-      box.append(extra);
-    }
+    const sub = result === "ok" ? "Пропустите зрителя на место" : lines.join(" · ");
+    const who = t ? [t.holder, t.orderId].filter(Boolean).join(" · ") : "";
+    const hint = result === "ok" ? "Закроется само" : "Нажмите, чтобы закрыть";
+    paint(cls, title, sub, who, t, hint);
+    addHistory(result, t, code);
+  }
+
+  function showWait() {
+    clearTimeout(hideTimer);
+    verdict.className = "wait show";
+    $("vPath").setAttribute("d", "M50 22 A28 28 0 1 1 22 50");
+    $("vCount").textContent = `Прошло: ${passed}`;
+    $("vTime").textContent = time(new Date());
+    $("vTitle").textContent = "ПРОВЕРКА…";
+    fitTitle();
+    $("vSub").textContent = "";
+    $("vWho").textContent = "";
+    $("vTiles").replaceChildren();
   }
 
   async function check(raw) {
@@ -82,13 +151,14 @@
     if (!code) return;
     busy = true;
     localStorage.setItem("fc_gate", $("gate").value.trim());
+    showWait();
     try {
       const r = await api("/api/staff/checkin", { code, matchId: $("match").value, gate: $("gate").value.trim() });
       if (r.result === "ok") { passed++; $("count").textContent = `Прошло: ${passed}`; }
-      show(r.result, r.ticket, r.result === "invalid" ? "Проверьте код или попросите гостя открыть билет" : "");
+      show(r.result, r.ticket, r.result === "invalid" ? "Проверьте код или попросите гостя открыть билет" : "", code);
     } catch (e) {
-      if (e.status === 401) return showLogin("Сессия закончилась, войдите снова");
-      show("error", null, e.status === 429 ? "Слишком много проверок подряд, подождите минуту" : "");
+      if (e.status === 401) { clearTimeout(hideTimer); verdict.className = "hidden"; return showLogin("Сессия закончилась, войдите снова"); }
+      show("error", null, e.status === 429 ? "Слишком много проверок подряд, подождите минуту" : "Нет связи или сервер занят. Повторите проверку", code);
     } finally {
       busy = false;
     }

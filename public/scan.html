@@ -24,14 +24,52 @@
   video { width: 100%; max-height: 52vh; object-fit: cover; border-radius: 14px; background: #000; display: block; }
   .hidden { display: none !important; }
   .count { font-size: 14px; opacity: .8; }
-  #result { border-radius: 18px; padding: 18px 16px; text-align: center; min-height: 120px; border: 2px solid transparent; }
-  #result .big { font-size: 26px; font-weight: 800; letter-spacing: .02em; }
-  #result .sub { font-size: 16px; margin-top: 8px; line-height: 1.4; }
-  #result .info { font-size: 14px; margin-top: 8px; opacity: .9; line-height: 1.4; }
-  #result.idle { background: rgba(255,255,255,.04); border-color: rgba(255,255,255,.12); opacity: .75; }
-  #result.ok { background: rgba(60,200,120,.2); border-color: #3cc878; color: #c8ffd9; }
-  #result.warn { background: rgba(240,193,121,.2); border-color: #f0c179; color: #ffe7bd; }
-  #result.bad { background: rgba(255,90,90,.2); border-color: #ff5a5a; color: #ffd0d0; }
+  /* результат проверки: на весь экран, цвет заливает всё, значок и слово видно издалека */
+  #verdict { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px 18px 40px; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; }
+  #verdict.ok { background: radial-gradient(circle at 50% 30%, #2fd174 0%, #13a04f 55%, #0b7a3a 100%); color: #fff; }
+  #verdict.warn { background: radial-gradient(circle at 50% 30%, #ffd25a 0%, #f2a900 55%, #c98400 100%); color: #2a1a00; }
+  #verdict.bad { background: radial-gradient(circle at 50% 30%, #ff5d5d 0%, #d82a2a 55%, #a81616 100%); color: #fff; }
+  #verdict.show { animation: vIn .22s ease-out both; }
+  #verdict.bad.show { animation: vIn .22s ease-out both, vShake .45s ease-in-out .15s; }
+  .v-icon { width: min(46vw, 190px); height: min(46vw, 190px); border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,.22); box-shadow: 0 0 0 10px rgba(255,255,255,.12); }
+  #verdict.warn .v-icon { background: rgba(0,0,0,.12); box-shadow: 0 0 0 10px rgba(0,0,0,.07); }
+  .v-icon svg { width: 62%; height: 62%; }
+  .v-icon path { fill: none; stroke: currentColor; stroke-width: 14; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 200; stroke-dashoffset: 200; }
+  #verdict.show .v-icon { animation: vPop .4s cubic-bezier(.2,1.4,.4,1) .05s both; }
+  #verdict.show .v-icon path { animation: vDraw .35s ease-out .18s forwards; }
+  .v-title { width: 100%; font-size: clamp(40px, 13vw, 72px); font-weight: 900; letter-spacing: .02em; line-height: 1; margin-top: 22px; overflow: hidden; }
+  .v-sub { width: 100%; font-size: clamp(17px, 4.8vw, 22px); font-weight: 700; margin-top: 10px; line-height: 1.35; max-width: 560px; }
+  .v-tiles { display: flex; gap: 10px; justify-content: center; margin-top: 22px; flex-wrap: wrap; }
+  .v-tile { min-width: 92px; padding: 10px 14px 8px; border-radius: 16px; background: rgba(255,255,255,.18); border: 2px solid rgba(255,255,255,.35); }
+  #verdict.warn .v-tile { background: rgba(0,0,0,.08); border-color: rgba(0,0,0,.18); }
+  .v-tile small { display: block; font-size: 12px; font-weight: 800; letter-spacing: .1em; opacity: .85; }
+  .v-tile b { display: block; font-size: clamp(30px, 10vw, 46px); font-weight: 900; line-height: 1.1; }
+  .v-who { font-size: 17px; margin-top: 14px; opacity: .95; }
+  .v-hint { position: absolute; bottom: 22px; left: 0; right: 0; font-size: 14px; font-weight: 700; opacity: .8; }
+  .v-num { position: absolute; top: 16px; left: 16px; right: 16px; display: flex; justify-content: space-between; font-size: 15px; font-weight: 800; opacity: .9; }
+  .v-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; background: rgba(0,0,0,.18); }
+  .v-bar i { display: block; height: 100%; width: 100%; background: rgba(255,255,255,.85); transform-origin: left; }
+  #verdict:not(.timed) .v-bar { display: none; }
+  #verdict.timed .v-bar i { animation: vBar var(--t, 2500ms) linear forwards; }
+  #verdict.wait { background: #13204a; color: #cfe9ff; }
+  #verdict.wait .v-icon { background: transparent; box-shadow: none; }
+  #verdict.wait .v-icon svg { animation: vSpin .9s linear infinite; }
+  #verdict.wait .v-icon path { stroke-dashoffset: 0; animation: none; stroke: #87cee6; }
+  #verdict.wait .v-hint, #verdict.wait .v-bar { display: none; }
+  @keyframes vSpin { to { transform: rotate(360deg); } }
+  @keyframes vIn { from { opacity: 0; transform: scale(1.06); } to { opacity: 1; transform: none; } }
+  @keyframes vPop { from { transform: scale(.3); } to { transform: none; } }
+  @keyframes vDraw { to { stroke-dashoffset: 0; } }
+  @keyframes vBar { to { transform: scaleX(0); } }
+  @keyframes vShake { 0%, 100% { transform: none; } 20% { transform: translateX(-14px); } 40% { transform: translateX(12px); } 60% { transform: translateX(-8px); } 80% { transform: translateX(5px); } }
+  /* последние проверки под камерой */
+  .h-title { font-size: 13px; opacity: .7; margin: 0 0 8px; }
+  .h-item { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 12px; background: rgba(255,255,255,.04); margin-top: 6px; border-left: 6px solid; font-size: 14px; }
+  .h-item.ok { border-color: #2fd174; } .h-item.warn { border-color: #f2a900; } .h-item.bad { border-color: #ff5d5d; }
+  .h-item .r { font-weight: 800; min-width: 92px; } .h-item.ok .r { color: #7dffb1; } .h-item.warn .r { color: #ffd25a; } .h-item.bad .r { color: #ff9a9a; }
+  .h-item .l { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .9; }
+  .h-item .tm { opacity: .6; font-size: 12px; }
+  .h-empty { font-size: 14px; opacity: .6; text-align: center; padding: 10px 0; }
   .msg { font-size: 14px; color: #ffb8b8; min-height: 18px; margin-top: 8px; }
   .who { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; }
   .who b { color: #87cee6; }
@@ -84,11 +122,22 @@
     </div>
   </div>
 
-  <div id="result" class="idle">
-    <div class="big">Наведите камеру на QR</div>
-    <div class="sub">Результат проверки появится здесь</div>
+  <div class="panel">
+    <div class="h-title">Последние проверки</div>
+    <div id="history"><div class="h-empty">Наведите камеру на QR-код билета</div></div>
   </div>
 </section>
+
+<div id="verdict" class="hidden" role="status" aria-live="assertive">
+  <div class="v-num"><span id="vCount"></span><span id="vTime"></span></div>
+  <div class="v-icon"><svg viewBox="0 0 100 100" aria-hidden="true"><path id="vPath" d=""/></svg></div>
+  <div class="v-title" id="vTitle"></div>
+  <div class="v-sub" id="vSub"></div>
+  <div class="v-tiles" id="vTiles"></div>
+  <div class="v-who" id="vWho"></div>
+  <div class="v-hint" id="vHint">Нажмите, чтобы закрыть</div>
+  <div class="v-bar"><i></i></div>
+</div>
 
 <script src="/vendor/jsqr.js"></script>
 <script src="/scan.js" defer></script>
